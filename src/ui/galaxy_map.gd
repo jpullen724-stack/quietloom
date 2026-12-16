@@ -677,7 +677,7 @@ func _draw_side_panel(_sz: Vector2, font: Font, cur: int, _st: Dictionary) -> vo
 		for i in lines.size():
 			_draw_text(font, lines[i], Vector2(x, my + float(i) * 19.0), 14, mcol)
 	elif is_cur and selected_id < 0:
-		_draw_text(font, "Click a star system to inspect it or set a warp course.", Vector2(x, pr.end.y - 26.0), 12, UiTheme.TEXT_FAINT)
+		_draw_wrapped(font, "Click a star system to inspect it or set a warp course.", Vector2(x, pr.end.y - 42.0), w, 12, UiTheme.TEXT_FAINT, 16.0)
 
 func _draw_tooltip(sz: Vector2, font: Font, id: int, cur: int, in_range: bool) -> void:
 	var sys: Dictionary = _galaxy.system(id)

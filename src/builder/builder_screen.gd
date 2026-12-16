@@ -531,6 +531,22 @@ func _validation_full() -> Dictionary:
 			var txt := "%s is locked: %s" % [pname, reason]
 			errors.append(txt)
 			items.append({"text": txt, "severity": "error", "cell": p.get("cell", Vector2i.ZERO), "uid": uid})
+	# Onboarding rule: the Guild loaner must keep a Warp Drive until Lio's signal jump, otherwise
+	# the tutorial's warp lesson would become impossible to finish.
+	if Game.has_meta("tutorial"):
+		var tv: Variant = Game.get_meta("tutorial")
+		if tv is TutorialGuide and is_instance_valid(tv) and (tv as TutorialGuide).tutorial_active():
+			var has_warp := false
+			for uid_v2: Variant in model.design.parts:
+				var p2: Dictionary = model.design.parts[uid_v2]
+				var def2: Dictionary = DB.parts.get(str(p2.get("def", "")), {})
+				if int(def2.get("warp_range", 0)) > 0:
+					has_warp = true
+					break
+			if not has_warp:
+				var wtxt := "Guild loaner rule: keep a Warp Drive fitted until after the signal jump."
+				errors.append(wtxt)
+				items.append({"text": wtxt, "severity": "error", "cell": Vector2i.ZERO, "uid": 0})
 	v["errors"] = errors
 	v["warnings"] = warnings
 	v["items"] = items

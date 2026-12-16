@@ -184,7 +184,7 @@ func _on_screen_opened(d: Dictionary) -> void:
 			_pre_menu_state = State.ON_FOOT
 			_set_state(State.MENU)
 		elif state != State.BUILDER and state != State.DEAD and state != State.WARPING:
-			_pre_menu_state = State.PILOT
+			_pre_menu_state = state if state == State.LANDED else State.PILOT
 			_set_state(State.MENU)
 	elif nm == "builder":
 		_set_state(State.BUILDER)
@@ -204,14 +204,20 @@ func _on_screen_closed(d: Dictionary) -> void:
 	var nm := str(d.get("name", ""))
 	var data_v: Variant = d.get("data", {})
 	var data: Dictionary = data_v if data_v is Dictionary else {}
+	# Any screen close (Esc on services/inventory, Apply in the builder, Resolve on pause, ...)
+	# can leave the closing key still held; ignore toggles for a couple of physics frames so the
+	# same press does not immediately reopen a screen or fire the pause menu.
+	_map_block_frame = maxi(_map_block_frame, Engine.get_physics_frames() + 2)
 	if nm == "inventory":
 		_map_block_frame = Engine.get_physics_frames() + 2
 	elif nm == "pause":
 		if state == State.MENU:
 			var restore: int = _pre_menu_state
-			if restore != State.ON_FOOT and restore != State.PILOT:
+			if restore != State.ON_FOOT and restore != State.PILOT and restore != State.LANDED:
 				restore = State.PILOT
 			if restore == State.ON_FOOT and (character == null or not is_instance_valid(character) or not character.alive or character.vessel == null):
+				restore = State.PILOT
+			if restore == State.LANDED and (not _vessel_valid() or _landed_vessel != vessel or _landed_planet == null or not is_instance_valid(_landed_planet)):
 				restore = State.PILOT
 			_set_state(restore)
 			if restore == State.ON_FOOT:
@@ -325,6 +331,23 @@ func _feature_unlocked(feature: String) -> bool:
 	if t_v == null or not is_instance_valid(t_v) or not (t_v as Object).has_method("feature_unlocked"):
 		return true
 	return bool((t_v as Object).call("feature_unlocked", feature))
+
+func _tutorial_ref() -> TutorialGuide:
+	if not Game.has_meta("tutorial"):
+		return null
+	var t_v: Variant = Game.get_meta("tutorial")
+	if t_v is TutorialGuide and is_instance_valid(t_v):
+		return t_v as TutorialGuide
+	return null
+
+## True while the scripted onboarding is running (not skipped / completed).
+func _tutorial_active() -> bool:
+	var t := _tutorial_ref()
+	return t != null and t.tutorial_active()
+
+func _tutorial_step_is(step_id: String) -> bool:
+	var t := _tutorial_ref()
+	return t != null and t.tutorial_active() and str(t.current_step().get("id", "")) == step_id
 
 ## Gate helper for input actions: returns true when allowed, otherwise explains why not.
 func _can_use(feature: String, label: String) -> bool:
@@ -449,6 +472,7 @@ func rebuild_vessel(new_design: ShipDesign) -> Vessel:
 	var old_shield: float = old.shield
 	var old_heat: float = old.heat
 	var old_team: int = old.team
+	var old_cargo: Dictionary = old.cargo.duplicate()
 	var old_name: String = str(old.name)
 	var parent: Node = old.get_parent()
 	if parent == null:
@@ -486,6 +510,18 @@ func rebuild_vessel(new_design: ShipDesign) -> Vessel:
 	nv.fuel = clampf(old_fuel, 0.0, float(nv.stats.get("fuel_cap", 0.0)))
 	nv.shield = clampf(old_shield, 0.0, float(nv.stats.get("shield_cap", 0.0)))
 	nv.heat = maxf(0.0, old_heat)
+	# Preserve ship cargo across a refit (warp fuel, salvage, bought goods). Anything that no
+	# longer fits in the new hull goes to the station bank instead of vanishing.
+	for ck_v: Variant in old_cargo.keys():
+		var cid := str(ck_v)
+		var cqty := int(old_cargo[ck_v])
+		if cqty <= 0:
+			continue
+		var moved := nv.add_cargo(cid, cqty)
+		if moved < cqty:
+			var binv := Inventory.current()
+			if binv != null:
+				binv.add(cid, cqty - moved)
 	set_vessel(nv)
 	if not saved_char.is_empty() and nv.design != null:
 		# Re-seat the character in the rebuilt ship.
@@ -689,6 +725,10 @@ func board_surface_ship(ignore_reach: bool = false) -> bool:
 ## (team player) also becomes the piloted vessel. Returns true on success.
 func sit_at_helm() -> bool:
 	_ensure_helpers()
+	# Clear any interact latch left over from standing up (V/F) so the first docked F tap
+	# after sitting at the helm opens Station Services instead of being swallowed.
+	_f_hold_active = false
+	_f_consumed = false
 	if state != State.ON_FOOT:
 		return false
 	if character == null or not is_instance_valid(character) or not character.alive:
@@ -1137,7 +1177,12 @@ func _scrap_target() -> Vessel:
 		return null
 	var sm := sv as SalvageManager
 	var from_pos := vessel_center()
-	return sm.target_for_player(self, from_pos)
+	var t := sm.target_for_player(self, from_pos)
+	# Lesson ships staged for onboarding are boarded/claimed, never scrapped out from under the
+	# tutorial (scrapping the derelict would delete the target of the next step).
+	if t != null and is_instance_valid(t) and bool(t.get_meta("tutorial_staged", false)):
+		return null
+	return t
 
 func _scrap_vessel(target: Vessel) -> bool:
 	var sv: Variant = _manager("salvage")
@@ -1319,6 +1364,10 @@ func prompt_text() -> String:
 		if _vessel_valid() and boarding.is_docked(vessel):
 			var st := _docked_station()
 			if st != null:
+				# The first interior lesson asks for V (walk ship); make that the headline prompt
+				# instead of Station Services so the eye follows the objective.
+				if _tutorial_step_is("leave_cockpit") and can_leave_cockpit():
+					return "%s: Walk ship" % Keys.label("melee")
 				return "%s: Station services" % key
 			var wr := _docked_wreck()
 			if wr != null:
@@ -1327,6 +1376,11 @@ func prompt_text() -> String:
 				if can_leave_cockpit():
 					return "%s: Board wreck   |   %s: Scrap" % [key, Keys.label("cruise")]
 				return "%s: Scrap wreck" % key
+			# Docked to a non-station vessel (e.g. the claimed raider): stepping out is the way back
+			# to your own helm. During the later warp/scan lessons keep this prompt out of the way
+			# of the scan prompt unless the warp lesson needs it.
+			if can_leave_cockpit() and (not _tutorial_active() or _tutorial_step_is("warp")):
+				return "%s: Leave cockpit" % key
 		# Claiming derelicts unlocks with the boarding chapter; before that F only scraps.
 		var can_claim := _feature_unlocked("board")
 		if _vessel_valid() and can_claim and not boarding.is_docked(vessel):
@@ -1348,7 +1402,7 @@ func prompt_text() -> String:
 					return "%s: Land on %s" % [Keys.label("land"), _atmo_name]
 				return "Slow below %d (%s) to land" % [int(LAND_MAX_SPEED), Keys.label("brake")]
 			return "Descend into the atmosphere ring to land"
-		if _vessel_valid() and can_leave_cockpit():
+		if _vessel_valid() and can_leave_cockpit() and not _tutorial_active():
 			return "%s: Leave cockpit" % key
 		return ""
 	return ""
@@ -1371,7 +1425,7 @@ func prompt_secondary_text() -> String:
 			if _docked_wreck() != null:
 				return "Hold %s: Undock   |   %s: Scrap wreck" % [Keys.label("interact"), Keys.label("cruise")]
 			return "Hold %s: Undock" % Keys.label("interact")
-		if not boarding.has_candidate() and not boarding.is_docked(vessel) and _scrap_target() != null and can_leave_cockpit():
+		if not _tutorial_active() and not boarding.has_candidate() and not boarding.is_docked(vessel) and _scrap_target() != null and can_leave_cockpit():
 			return "%s: Leave cockpit" % Keys.label("interact")
 	return ""
 
@@ -1458,7 +1512,7 @@ func _physics_process(delta: float) -> void:
 			var crew_walk := _ship_crew()
 			if crew_walk != null and crew_walk.autopilot_active():
 				_apply_autopilot(vessel, delta)
-		if Input.is_action_just_pressed("pause"):
+		if Input.is_action_just_pressed("pause") and Engine.get_physics_frames() > _map_block_frame:
 			if onfoot != null and is_instance_valid(onfoot) and onfoot.is_build_mode():
 				onfoot.exit_build_mode()
 				return
@@ -1484,6 +1538,9 @@ func _physics_process(delta: float) -> void:
 		return
 	if state == State.LANDED:
 		_write_neutral()
+		if Input.is_action_just_pressed("pause") and Engine.get_physics_frames() > _map_block_frame:
+			open_pause()
+			return
 		if Input.is_action_just_pressed("inventory") and Engine.get_physics_frames() > _map_block_frame:
 			if toggle_inventory():
 				return
@@ -1501,7 +1558,7 @@ func _physics_process(delta: float) -> void:
 	if state != State.PILOT:
 		_write_neutral()
 		return
-	if Input.is_action_just_pressed("pause"):
+	if Input.is_action_just_pressed("pause") and Engine.get_physics_frames() > _map_block_frame:
 		_write_neutral()
 		open_pause()
 		return
@@ -1555,6 +1612,12 @@ func _handle_pilot_interact(delta: float) -> void:
 		return
 	if boarding.is_docking():
 		_f_hold_active = false
+		return
+	if GuideUI.interact_blocked():
+		# F/click was consumed by the guide UI (comms/intro/controls); do not let that same
+		# press open services, dock, or leave the cockpit.
+		_f_hold_active = false
+		_f_consumed = false
 		return
 	var f_just: bool = Input.is_action_just_pressed("interact")
 	var f_down: bool = Input.is_action_pressed("interact")
@@ -1620,6 +1683,10 @@ func _handle_pilot_interact(delta: float) -> void:
 	_f_hold_active = false
 	_f_consumed = false
 	if f_just:
+		# During scripted onboarding F never ejects the pilot into empty space by accident;
+		# leaving the seat is taught as V while docked (or F once landed).
+		if _tutorial_active():
+			return
 		if _try_salvage_claim():
 			return
 		var scrap := _scrap_target()

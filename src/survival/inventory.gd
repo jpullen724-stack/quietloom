@@ -338,13 +338,45 @@ func on_docked(data: Dictionary) -> void:
 		var own_v: Variant = (pv as Object).get("vessel")
 		if own_v != null and own_v != vessel:
 			return
+	# Auto-store ordinary cargo, but keep warp fuel aboard the ship: the galaxy map and warp
+	# drive read warp_fuel from ship cargo, so banking it on the first station dock would leave
+	# the player unable to jump. Any warp fuel already in the station bank is loaded back aboard
+	# when the ship has a warp drive and spare cargo space (buy/craft -> dock to refuel).
+	var kept_fuel := int(vessel.cargo.get("warp_fuel", 0))
+	if kept_fuel > 0:
+		vessel.take_cargo("warp_fuel", kept_fuel)
 	var stored := transfer_cargo(vessel)
+	if kept_fuel > 0:
+		vessel.add_cargo("warp_fuel", kept_fuel)
+	if _vessel_has_warp_drive(vessel):
+		var bank_fuel := int(bank.get("warp_fuel", 0))
+		var space := vessel.cargo_cap() - vessel.cargo_used()
+		if bank_fuel > 0 and space > 0:
+			var loaded := vessel.add_cargo("warp_fuel", mini(bank_fuel, space))
+			if loaded > 0:
+				if bank_fuel - loaded <= 0:
+					bank.erase("warp_fuel")
+				else:
+					bank["warp_fuel"] = bank_fuel - loaded
 	if stored.is_empty():
 		return
 	var total := 0
 	for k_v: Variant in stored:
 		total += int(stored[k_v])
 	Ev.toast("Stored %d cargo in station bank" % total, "good")
+
+static func _vessel_has_warp_drive(vessel: Vessel) -> bool:
+	if vessel == null or not is_instance_valid(vessel) or vessel.design == null:
+		return false
+	for uid_v: Variant in vessel.design.parts:
+		var uid := int(uid_v)
+		if float(vessel.hp.get(uid, 0.0)) <= 0.0:
+			continue
+		var p: Dictionary = vessel.design.parts[uid_v]
+		var def: Dictionary = DB.parts.get(str(p.get("def", "")), {})
+		if int(def.get("warp_range", 0)) > 0:
+			return true
+	return false
 
 static func is_station(v: Vessel) -> bool:
 	if v == null or not is_instance_valid(v):

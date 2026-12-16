@@ -17,6 +17,13 @@ const FAINT := Color(0.49, 0.443, 0.369, 0.95)
 const RED := Color(1.0, 0.416, 0.361, 1.0)
 const GREEN := Color(0.50, 0.88, 0.63, 1.0)
 
+## Physics frame until which gameplay interact presses are ignored after the guide UI consumed
+## the same F/Enter/click (comms/intro/controls). Stops dialogue dismissal firing ship actions.
+static var _interact_block_frame: int = -1
+
+static func interact_blocked() -> bool:
+	return Engine.get_physics_frames() <= _interact_block_frame
+
 var tutorial: TutorialGuide = null
 var comms: CommsDirector = null
 var waypoints: WaypointSystem = null
@@ -170,6 +177,7 @@ func _input(event: InputEvent) -> void:
 			_consume()
 
 func _consume() -> void:
+	_interact_block_frame = Engine.get_physics_frames() + 1
 	if get_viewport() != null:
 		get_viewport().set_input_as_handled()
 
@@ -222,19 +230,22 @@ func _draw_objective(tut: TutorialGuide) -> void:
 	_panel(rect, Color(1.0, 0.70, 0.28, 0.55), INK, AMBER)
 	var x := rect.position.x + 16.0
 	var w := rect.size.x - 28.0
-	var tag := "CH %d / 6  ·  %s" % [ch, ch_title]
+	var ch_total := TutorialGuide.CHAPTER_TITLES.size()
+	var tag := "CH %d / %d  ·  %s" % [ch + 1, ch_total, ch_title]
 	_text(Vector2(x, rect.position.y + 22.0), tag, 12, AMBER, true)
-	# Tiny step dots on the right of the tag row.
-	var dots := mini(STEPS_COUNT, 25)
-	var dot_w := 4.0
-	var dx := rect.end.x - 12.0 - float(dots) * (dot_w + 2.0)
+	# Tiny step dots on the right of the tag row: completed / current / upcoming steps.
+	var step_idx := int(step.get("index", 0))
+	var dots := int(step.get("count", TutorialGuide.STEPS.size()))
+	var dot_w := 3.0
+	var dot_gap := 2.0
+	var dx := rect.end.x - 12.0 - float(dots) * (dot_w + dot_gap)
 	for i in dots:
 		var col := Color(AMBER.r, AMBER.g, AMBER.b, 0.25)
-		if i < ch:
+		if i < step_idx:
 			col = Color(0.50, 0.88, 0.63, 0.65)
-		elif i == ch:
+		elif i == step_idx:
 			col = AMBER
-		draw_rect(Rect2(dx + float(i) * (dot_w + 2.0), rect.position.y + 13.0, dot_w, 4.0), col, true)
+		draw_rect(Rect2(dx + float(i) * (dot_w + dot_gap), rect.position.y + 13.0, dot_w, 4.0), col, true)
 	_text(Vector2(x, rect.position.y + 46.0), _fit(title, 17, w, true), 17, IVORY, true)
 	# Key chips.
 	var kx := x
@@ -248,8 +259,6 @@ func _draw_objective(tut: TutorialGuide) -> void:
 		_text(Vector2(kx + 5.0, rect.position.y + 70.0), ks, 11, AMBER, true)
 		kx += kw + 4.0
 	_text(Vector2(rect.end.x - 66.0, rect.position.y + 70.0), "H controls", 11, FAINT, false)
-
-const STEPS_COUNT := 25
 
 func _draw_waypoint() -> void:
 	var wp := _active_waypoints()
@@ -370,7 +379,7 @@ func _draw_intro() -> void:
 	draw_string(UiTheme.display_font(), Vector2(x, p.position.y + 54.0), "SALVAGE GUILD ONBOARDING", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 38, Color(1.0, 0.83, 0.58, 1.0))
 	draw_line(Vector2(x, p.position.y + 76.0), Vector2(x + w, p.position.y + 76.0), Color(0.74, 0.58, 0.38, 0.28), 1.0)
 	var lines := [
-		"You wake in the cockpit of a Guild loaner Pathfinder, docked off Meridian Station.",
+		"You wake in the cockpit of a Guild loaner Pathfinder, in orbit off Meridian Station.",
 		"Mara Voss has a licence for you, a salvage contract, and a lead on a Lanternkeeper signal.",
 		"Follow her calls and the amber markers: each lesson takes one action, then gets out of your way.",
 		"Fly, walk your ship, scavenge, refine, refit, fight, board and hire a crew. Controls: H at any time.",

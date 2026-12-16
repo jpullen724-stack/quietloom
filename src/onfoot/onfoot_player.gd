@@ -1123,7 +1123,9 @@ func _update_surface_mining(delta: float, planet: Planet, tgt: Dictionary) -> vo
 				var ba: Array = bcv as Array
 				bcolor = Color(float(ba[0]), float(ba[1]), float(ba[2])).lightened(0.25)
 			if drop != "":
-				var amount := 1 + (1 if int(bdef.get("hard", 1)) >= 4 else 0)
+				# One mined tile always yields enough to run a refine recipe (which takes 2 units),
+				# so the tutorial's first mining trip can immediately be refined.
+				var amount := maxi(2, 1 + (1 if int(bdef.get("hard", 1)) >= 4 else 0))
 				var inv := _inventory()
 				if inv != null:
 					inv.add(drop, amount)
@@ -1179,15 +1181,18 @@ func _update_surface_interaction(planet: Planet, tgt: Dictionary) -> void:
 	var down := Input.is_action_pressed("interact")
 	if not down:
 		_interact_latch = false
-	var just := Input.is_action_just_pressed("interact") and not _interact_latch
-	if just and character.can_act():
-		if near_ship:
-			if player != null and player.has_method("board_surface_ship"):
-				player.call("board_surface_ship")
-		elif not plant.is_empty():
-			_harvest_surface_plant(planet, pos)
-		elif drop_i >= 0:
-			_collect_drop(drop_i)
+	if GuideUI.interact_blocked():
+		_interact_latch = true
+	else:
+		var just := Input.is_action_just_pressed("interact") and not _interact_latch
+		if just and character.can_act():
+			if near_ship:
+				if player != null and player.has_method("board_surface_ship"):
+					player.call("board_surface_ship")
+			elif not plant.is_empty():
+				_harvest_surface_plant(planet, pos)
+			elif drop_i >= 0:
+				_collect_drop(drop_i)
 
 func _harvest_surface_plant(planet: Planet, pos: Vector2) -> void:
 	var res: Dictionary = planet.flora.harvest(pos)
@@ -1751,6 +1756,11 @@ func _handle_interaction(delta: float) -> void:
 	if not key_down:
 		_hack_blocked = false
 		_interact_latch = false
+	if GuideUI.interact_blocked():
+		# The guide UI just consumed this F press to dismiss a call or the intro card.
+		_interact_latch = true
+		_cancel_hack()
+		return
 	var t: Dictionary = _interaction
 	if t.is_empty():
 		_cancel_hack()

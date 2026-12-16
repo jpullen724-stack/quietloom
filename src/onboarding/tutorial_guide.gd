@@ -15,8 +15,8 @@ const CHAPTER_TITLES: Array[String] = [
 ## Step table. `waypoint` is resolved at runtime in _waypoint_for_step().
 const STEPS: Array[Dictionary] = [
 	{"id": "dock", "ch": 0, "title": "Dock at Meridian Station",
-		"text": "Mara Voss is hailing you. Fly to the station marker and press F to dock.",
-		"hint": "W/S thrust · A/D turn · Space brake · F dock when close", "keys": ["W", "A", "S", "D", "F"]},
+		"text": "Mara Voss is hailing you. Fly up to Meridian Station and press F when the dock prompt appears.",
+		"hint": "W/S thrust · A/D turn · Space brake · F docks when close", "keys": ["W", "A", "S", "D", "F"]},
 	{"id": "leave_cockpit", "ch": 0, "title": "Step out of the cockpit",
 		"text": "The clamps are locked. Press V to step out of the pilot seat and walk your loaner Pathfinder.",
 		"hint": "V: walk ship while docked · scroll wheel zooms in", "keys": ["V"]},
@@ -27,7 +27,7 @@ const STEPS: Array[Dictionary] = [
 		"text": "Walk back to the cockpit and press F at the helm to take the pilot seat.",
 		"hint": "F at the helm sits back down", "keys": ["F"]},
 	{"id": "station_services", "ch": 0, "title": "Check in with Meridian Station",
-		"text": "Docked, press F to open Station Services and pick up your first Guild job.",
+		"text": "Docked, press F to open Station Services and see what Meridian offers.",
 		"hint": "Press F docked to open Station Services", "keys": ["F"]},
 	{"id": "scan_derelict", "ch": 1, "title": "Scan the drifting derelict",
 		"text": "Mara marked a derelict near the station. Hold F to undock, fly to the marker and press R to scan it.",
@@ -39,20 +39,20 @@ const STEPS: Array[Dictionary] = [
 		"text": "Tap F to step aboard your ship, walk through the dock tube into the wreck and search a cargo crate.",
 		"hint": "WASD walk through the dock tube · F searches a crate", "keys": ["W", "A", "S", "D", "F"]},
 	{"id": "return_station", "ch": 1, "title": "Return to Meridian Station",
-		"text": "Head back to the station to check in with Mara and drop off the salvage.",
-		"hint": "Hold F undocks · fly to the station marker · F docks", "keys": ["F"]},
+		"text": "Walk back through the dock tube to your own helm (F to sit), then hold F to undock and fly back to Meridian Station.",
+		"hint": "Own helm: F to sit · Hold F undocks · fly to station · F docks", "keys": ["F"]},
 	{"id": "land_planet", "ch": 1, "title": "Land on the homeworld",
-		"text": "Mara needs raw ore. Fly to the marked green homeworld, enter its glowing atmosphere ring, brake below 140 and press L to land.",
-		"hint": "Fly into the atmosphere ring around the homeworld · Space brakes · L lands (the prompt shows when ready)", "keys": ["W", "A", "S", "D", "Space", "L"]},
+		"text": "Undock (hold F) and fly to the marked green homeworld. Enter its glowing atmosphere ring, brake below 140 and press L to land.",
+		"hint": "Hold F undocks · fly into the atmosphere ring · Space brakes · L lands", "keys": ["W", "A", "S", "D", "Space", "L"]},
 	{"id": "leave_ship_surface", "ch": 1, "title": "Step onto the surface",
 		"text": "Press F to leave the ship and step out onto the planet.",
 		"hint": "Press F in the landed ship", "keys": ["F"]},
 	{"id": "mine_ore", "ch": 1, "title": "Mine some ore",
-		"text": "Point the mouse at a mineral tile and hold right-click to cut it loose.",
-		"hint": "Aim with the mouse · hold RMB to mine", "keys": ["RMB"]},
+		"text": "Point the mouse at a Ferrite, Copper, Carbon or Silicate vein and hold right-click to cut it loose.",
+		"hint": "Aim at Ferrite / Copper / Carbon / Silicate ore · hold RMB to mine", "keys": ["RMB"]},
 	{"id": "craft", "ch": 1, "title": "Refine it at the fabricator",
-		"text": "Open Inventory with I, switch to the Craft tab and refine ferrite_plate or glass.",
-		"hint": "I opens Inventory · choose the Craft tab", "keys": ["I"]},
+		"text": "Open Inventory with I, switch to the Craft tab and refine the ore you mined.",
+		"hint": "I opens Inventory · Craft tab · Craft x1", "keys": ["I"]},
 	{"id": "return_to_ship", "ch": 1, "title": "Board your ship and take off",
 		"text": "Walk back to your ship, press F to board, then press L to lift off into orbit.",
 		"hint": "Follow the marker back to your ship · F boards · L lifts off to orbit", "keys": ["W", "A", "S", "D", "F", "L"]},
@@ -60,16 +60,16 @@ const STEPS: Array[Dictionary] = [
 		"text": "Get back to space and press B to open the ship builder.",
 		"hint": "B opens the builder while piloting in space", "keys": ["B"]},
 	{"id": "apply_refit", "ch": 2, "title": "Refit your ship",
-		"text": "Place a part next to the hull, bind a weapon to key 2 if you like, then press Apply.",
-		"hint": "Pick a part · click a valid cell · bind slot · Apply", "keys": ["B"]},
+		"text": "Pick a part on the left, click an empty cell next to the hull (or bind a weapon to key 2), then press Apply.",
+		"hint": "Pick a part · click beside the hull · Apply (top right)", "keys": ["B"]},
 	{"id": "open_tactical", "ch": 3, "title": "Check your tactical map",
-		"text": "Sefa Orr sent a practice drone. Open the tactical map with T to see everything around you.",
+		"text": "Sefa Orr sent a practice drone near you. Open the tactical map with T to see everything around you.",
 		"hint": "T opens the tactical map · Tab cycles targets", "keys": ["T"]},
 	{"id": "destroy_target", "ch": 3, "title": "Destroy the training drone",
 		"text": "Target the drone, keep the cursor on it and fire with LMB or 1.",
 		"hint": "Mouse aims your guns · LMB or 1 fires · Space brakes", "keys": ["Tab", "LMB", "1"]},
 	{"id": "defeat_pirate", "ch": 3, "title": "Drive off the pirate scout",
-		"text": "A lone scout is shadowing the station. Break it before it calls friends.",
+		"text": "A lone scout is shadowing you. Break it before it calls friends.",
 		"hint": "Keep firing · Q/E strafe · Shift boosts · watch heat", "keys": ["LMB", "Q", "E", "Shift"]},
 	{"id": "hire_crew", "ch": 3, "title": "Hire your first crew member",
 		"text": "Dock at the station and open Services → Crew Office. Hire a specialist to crew your ship.",
@@ -81,14 +81,14 @@ const STEPS: Array[Dictionary] = [
 		"text": "Mara found a derelict raider nearby. Scan it, dock, step aboard and loot a crate.",
 		"hint": "R scan · F dock/board · walk the dock tube · F loot", "keys": ["R", "F"]},
 	{"id": "claim_ship", "ch": 4, "title": "Claim a ship for your fleet",
-		"text": "At the raider's empty helm, hold F to claim the vessel — or press F near a derelict in space.",
-		"hint": "Hold F at a crewless enemy helm · or F near a derelict", "keys": ["F"]},
+		"text": "At the raider's empty helm, hold F to claim the vessel for your fleet.",
+		"hint": "Walk to the raider's helm · hold F to claim", "keys": ["F"]},
 	{"id": "warp", "ch": 5, "title": "Follow the signal",
-		"text": "Lio Marrow traced the signal to a neighbouring system. Take a helm (F to sit), then open the galaxy map with M and warp.",
-		"hint": "F at a helm to sit · M opens the galaxy map · pick a system · warp", "keys": ["F", "M"]},
-	{"id": "scan_signal", "ch": 5, "title": "Scan a world in the new system",
-		"text": "Scan a planet, moon, anomaly or wreck with R to log it in your survey book.",
-		"hint": "R scans what is in front of you", "keys": ["R"]},
+		"text": "Walk back to your Pathfinder helm (F to sit) — the loaner carries the warp drive. Open the galaxy map with M, click a neighbouring star, then press WARP.",
+		"hint": "Pathfinder helm: F to sit · M galaxy map · click a neighbour · WARP/Enter", "keys": ["F", "M"]},
+	{"id": "scan_signal", "ch": 5, "title": "Scan the signal echo",
+		"text": "The signal echoes from a drifting wreck just ahead. Face it and press R to scan it.",
+		"hint": "Aim at the marked echo · R scans what is in front of you", "keys": ["R"]},
 	{"id": "free_play", "ch": 6, "title": "You're cleared for free flight",
 		"text": "The galaxy is yours: take contracts, follow the signal, refit, board, build and grow your crew and fleet.",
 		"hint": "Esc pause · H controls · T tactical · M galaxy map", "keys": []},
@@ -97,7 +97,7 @@ const STEPS: Array[Dictionary] = [
 const CHAPTER_CALLS: Dictionary = {
 	0: ["mara", [
 		"Wake up, salvager. Your Guild loaner is in orbit off Meridian Station.",
-		"Clamps are open. Fly up to the station marker and press F to dock — we'll talk properly inside.",
+		"Clamps are open. Fly up to the station and press F when the dock prompt appears — we'll talk properly inside.",
 	]],
 	1: ["mara", [
 		"Nice and gentle on the stick. Your first job is a drifting derelict just off the station.",
@@ -108,7 +108,7 @@ const CHAPTER_CALLS: Dictionary = {
 		"Press B in space to open the builder. Add a part next to the hull, bind a gun to a key slot and Apply.",
 	]],
 	3: ["sefa", [
-		"Sefa Orr, gunnery. I put a practice drone out by the station — it won't shoot back.",
+		"Sefa Orr, gunnery. I put a practice drone right next to you — it won't shoot back.",
 		"Tab locks a target, your guns follow the cursor now. Fire with LMB. When it's scrap, a pirate scout is next.",
 	]],
 	4: ["kael", [
@@ -117,7 +117,7 @@ const CHAPTER_CALLS: Dictionary = {
 	]],
 	5: ["lio", [
 		"Lio Marrow, archive desk. The Lanternkeepers' signal bends around a gravity lens two jumps rimward.",
-		"You have warp fuel for one hop. Open the galaxy map with M, pick a neighbour and jump.",
+		"You have warp fuel aboard your Pathfinder for one hop. Sit at its helm, open the galaxy map with M, pick a neighbour and jump.",
 	]],
 	6: ["mara", [
 		"You're licensed, crewed and flying. The Guild board is open, and the signal is yours to follow.",
@@ -159,6 +159,8 @@ var _mined_base: int = -1
 var _announced_chapter: int = -1
 var _waypoint_key: String = ""
 var _waypoint_t: float = 0.0
+var _mine_wp_computed: bool = false
+var _mine_wp_spec: Dictionary = {}
 var _bound: bool = false
 
 func _ready() -> void:
@@ -305,6 +307,14 @@ func objective_text() -> String:
 func objective_hint() -> String:
 	if not _started or _skipped:
 		return ""
+	if _current_id() == "mine_ore" and _raw_ore_count() > 0 and not _has_refine_ready():
+		return "That ore needs another ingredient — find Ferrite, Copper, Carbon or Silicate"
+	if _current_id() == "warp":
+		var pl: Variant = Game.player
+		if pl != null and is_instance_valid(pl) and int(pl.get("state")) == Player.State.PILOT:
+			var pv: Variant = pl.get("vessel")
+			if pv is Vessel and is_instance_valid(pv) and not _vessel_has_warp_drive(pv as Vessel):
+				return "This ship has no warp drive — press F to step out and return to your Pathfinder helm"
 	return str(STEPS[clampi(_step, 0, STEPS.size() - 1)].get("hint", ""))
 
 func objective_keys() -> Array:
@@ -398,7 +408,9 @@ func _poll_step() -> void:
 		"mine_ore":
 			if _mined_base < 0:
 				_mined_base = _raw_ore_count()
-			elif _raw_ore_count() > _mined_base:
+			elif _raw_ore_count() > _mined_base and _has_refine_ready():
+				# Only advance when the mined ore can actually run a refine recipe, so the
+				# next "Craft" step is never a dead end (e.g. Gas Ice needs Sulfur as well).
 				_mark("mined")
 		"hire_crew":
 			if _crew_hired_count() > 0:
@@ -485,12 +497,16 @@ func _advance() -> void:
 func _enter_step(idx: int, fresh: bool) -> void:
 	_step = clampi(idx, 0, STEPS.size() - 1)
 	_mined_base = -1
+	_mine_wp_computed = false
+	_mine_wp_spec = {}
 	for f: String in STEP_CLEAR_FLAGS:
 		_flags.erase(f)
 	if _current_id() == "mine_ore":
 		_mined_base = -1
 	if _current_id() == "explore_ship":
 		_visited_rooms.clear()
+	if _current_id() == "warp":
+		_prepare_warp_lesson()
 	_refresh_waypoint()
 
 func _mark(flag: String) -> void:
@@ -597,6 +613,14 @@ func _on_screen_closed(d: Dictionary) -> void:
 		var data_v: Variant = d.get("data", {})
 		if data_v is Dictionary and bool((data_v as Dictionary).get("saved", false)):
 			_mark("refit_applied")
+			# The tree is paused while the builder is open, so the "open_builder" step has not
+			# advanced yet when the same builder session closes with Apply. Finish that step
+			# first (which clears flags) and then keep refit_applied so one visit + Apply is
+			# enough to complete both lessons.
+			if _current_id() == "open_builder":
+				_mark("builder_opened")
+				_advance()
+				_mark("refit_applied")
 
 func _on_waypoint_set(_d: Dictionary) -> void:
 	if not _started or _skipped or _completed:
@@ -633,8 +657,15 @@ func _waypoint_for_step() -> Dictionary:
 	var id := _current_id()
 	var pl: Variant = Game.player
 	match id:
-		"dock", "station_services", "hire_crew", "return_station":
+		"dock", "station_services", "hire_crew":
 			return {"target": "station", "label": "Meridian Station", "icon": "station"}
+		"return_station":
+			var helm_wp := _own_ship_helm_waypoint("Own helm")
+			if not helm_wp.is_empty():
+				return helm_wp
+			return {"target": "station", "label": "Meridian Station", "icon": "station"}
+		"mine_ore":
+			return _mine_waypoint()
 		"land_planet":
 			return {"target": "home_planet", "label": "Homeworld", "icon": "planet"}
 		"return_to_ship":
@@ -672,8 +703,10 @@ func _waypoint_for_step() -> Dictionary:
 							var room: Variant = _unvisited_room_center(inter)
 							if room is Vector2:
 								return {"vessel": host, "interior_local": room, "label": "Next room", "icon": "room"}
+		"warp":
+			return _warp_waypoint()
 		"scan_signal":
-			return {"target": "planet", "label": "Scan a world", "icon": "scan"}
+			return _signal_waypoint()
 	return {}
 
 func _roam_waypoint(meta_key: String, label: String, icon: String) -> Dictionary:
@@ -775,6 +808,239 @@ func _raw_ore_count() -> int:
 	for rid: String in RAW_ORES:
 		total += inv.count(rid)
 	return total
+
+## True when the inventory can run at least one refine-category recipe right now. Used by the
+## mining lesson so it only advances once the very next Craft step has a real recipe to press.
+func _has_refine_ready() -> bool:
+	var inv := Inventory.current()
+	if inv == null:
+		return false
+	for rec_v: Variant in Crafting.recipes_by_cat(inv, "refine"):
+		if rec_v is Dictionary:
+			var rec: Dictionary = rec_v
+			if bool(rec.get("craftable", false)) and int(rec.get("max_times", 0)) > 0:
+				return true
+	return false
+
+## Makes sure the loaner can actually make the tutorial's one signal jump: repairs a damaged
+## Warp Drive part and tops up one warp fuel aboard the warp-capable ship if it was lost/stored.
+func _prepare_warp_lesson() -> void:
+	var ws := _warp_ship()
+	if ws == null or not is_instance_valid(ws) or ws.design == null:
+		return
+	var had_drive := false
+	for uid_v: Variant in ws.design.parts.keys():
+		var uid := int(uid_v)
+		var p: Dictionary = ws.design.parts[uid_v]
+		var def: Dictionary = DB.parts.get(str(p.get("def", "")), {})
+		if int(def.get("warp_range", 0)) > 0:
+			had_drive = true
+			if float(ws.hp.get(uid, 0.0)) <= 0.0:
+				ws.hp[uid] = ws.part_hp_max(uid)
+	if not had_drive:
+		return
+	var fuel_have := int(ws.cargo.get("warp_fuel", 0))
+	if fuel_have < 1:
+		# Make one cargo slot if salvage filled the hold, banking a unit of other cargo.
+		if ws.cargo_cap() - ws.cargo_used() < 1:
+			var inv_bank := Inventory.current()
+			for ck_v: Variant in ws.cargo.keys():
+				var ck := str(ck_v)
+				if ck == "warp_fuel" or int(ws.cargo.get(ck, 0)) <= 0:
+					continue
+				ws.take_cargo(ck, 1)
+				if inv_bank != null and not DB.res(ck).is_empty():
+					inv_bank.add(ck, 1)
+				break
+		var fuel_added := ws.add_cargo("warp_fuel", 1)
+		if fuel_added > 0:
+			var inv := Inventory.current()
+			if inv != null and inv.count("warp_fuel") > 0:
+				inv.remove("warp_fuel", fuel_added)
+	ws.energy = maxf(ws.energy, float(ws.stats.get("battery", 0.0)))
+
+func _vessel_has_warp_drive(v: Vessel) -> bool:
+	if v == null or not is_instance_valid(v) or v.design == null:
+		return false
+	for uid_v: Variant in v.design.parts:
+		var uid := int(uid_v)
+		if float(v.hp.get(uid, 0.0)) <= 0.0:
+			continue
+		var p: Dictionary = v.design.parts[uid_v]
+		var def: Dictionary = DB.parts.get(str(p.get("def", "")), {})
+		if int(def.get("warp_range", 0)) > 0:
+			return true
+	return false
+
+## The player's warp-capable ship: their current vessel if it has an alive warp drive, else the
+## nearest owned ship that does (e.g. the Pathfinder after claiming the raider hulk).
+func _warp_ship() -> Vessel:
+	var pl: Variant = Game.player
+	if pl == null or not is_instance_valid(pl):
+		return null
+	var pv: Variant = pl.get("vessel")
+	if pv is Vessel and is_instance_valid(pv) and not (pv as Vessel).is_queued_for_deletion():
+		var pvv := pv as Vessel
+		if pvv.team == C.TEAM_PLAYER and _vessel_has_warp_drive(pvv):
+			return pvv
+	var tree := get_tree()
+	if tree == null:
+		return null
+	var fallback: Vessel = null
+	for n_v: Node in tree.get_nodes_in_group("vessels"):
+		if not (n_v is Vessel):
+			continue
+		var v := n_v as Vessel
+		if not is_instance_valid(v) or v.is_queued_for_deletion() or v.team != C.TEAM_PLAYER:
+			continue
+		if _vessel_has_warp_drive(v):
+			return v
+		if fallback == null or (v.design != null and str(v.design.name).findn("Pathfinder") >= 0):
+			fallback = v
+	return fallback
+
+func _own_ship_helm_waypoint(label: String) -> Dictionary:
+	var pl: Variant = Game.player
+	if pl == null or not is_instance_valid(pl) or int(pl.get("state")) != Player.State.ON_FOOT:
+		return {}
+	var cv: Variant = pl.get("character")
+	var pv: Variant = pl.get("vessel")
+	if not (cv is Character) or not is_instance_valid(cv):
+		return {}
+	var aboard: Vessel = (cv as Character).vessel
+	if aboard == null or not is_instance_valid(aboard) or not (pv is Vessel) or not is_instance_valid(pv):
+		return {}
+	var own := pv as Vessel
+	if aboard == own:
+		return {}
+	var inter: ShipInterior = own.get_interior()
+	if inter == null or OnFootPlayer.find_helm_prop(inter).is_empty():
+		return {}
+	return {"vessel": own, "interior_local": OnFootPlayer.helm_stand_spot(inter), "label": label, "icon": "helm"}
+
+func _warp_waypoint() -> Dictionary:
+	var pl: Variant = Game.player
+	if pl == null or not is_instance_valid(pl):
+		return {}
+	var ws := _warp_ship()
+	if ws == null:
+		return {}
+	var state := int(pl.get("state"))
+	var pv: Variant = pl.get("vessel")
+	if state == Player.State.PILOT and pv == ws:
+		return {}
+	var cv: Variant = pl.get("character")
+	if cv is Character and is_instance_valid(cv) and (cv as Character).vessel != null and (cv as Character).vessel != ws:
+		var inter: ShipInterior = ws.get_interior()
+		if inter != null and not OnFootPlayer.find_helm_prop(inter).is_empty():
+			return {"vessel": ws, "interior_local": OnFootPlayer.helm_stand_spot(inter), "label": "Pathfinder helm", "icon": "helm"}
+	return {"target": "vessel", "vessel": ws, "label": "Pathfinder", "icon": "ship"}
+
+## Nearest vein whose drop can immediately feed a refine recipe (Ferrite / Silica / Copper /
+## Carbon). Computed once per lesson so the 0.2 s waypoint refresh stays cheap.
+func _mine_waypoint() -> Dictionary:
+	if _mine_wp_computed:
+		return _mine_wp_spec
+	_mine_wp_computed = true
+	_mine_wp_spec = {}
+	var pl: Variant = Game.player
+	if pl == null or not is_instance_valid(pl) or int(pl.get("state")) != Player.State.ON_FOOT:
+		return {}
+	var cv: Variant = pl.get("character")
+	if not (cv is Character) or not is_instance_valid(cv) or (cv as Character).vessel != null:
+		return {}
+	if not Game.has_meta("planet"):
+		return {}
+	var pv: Variant = Game.get_meta("planet")
+	if not (pv is Planet):
+		return {}
+	var planet := pv as Planet
+	if planet.gen == null:
+		return {}
+	var ch := cv as Character
+	var tc := planet.world_to_tile(ch.world_pos())
+	var wanted: Array[String] = ["ferrite_ore", "silicate", "copper_ore", "carbon"]
+	for ring in range(1, 33):
+		for dy in range(-ring, ring + 1):
+			for dx in range(-ring, ring + 1):
+				if maxi(absi(dx), absi(dy)) != ring:
+					continue
+				var tx := tc.x + dx
+				var ty := tc.y + dy
+				var tw := planet.tile_to_world(tx, ty)
+				var tid := planet.tile_at(tw)
+				if tid <= 0:
+					continue
+				var flags := TileWorld.flags_of(tid)
+				if (flags & C.T_LIQUID) != 0 or (flags & C.T_SOLID) == 0:
+					continue
+				var def := DB.tile(tid)
+				if int(def.get("hard", 0)) <= 0:
+					continue
+				var drops_v: Variant = def.get("drop", {})
+				if not (drops_v is Dictionary):
+					continue
+				var drops: Dictionary = drops_v
+				for rid: String in wanted:
+					if drops.has(rid):
+						_mine_wp_spec = {"world_pos": tw, "label": "Ore vein", "icon": "ore"}
+						return _mine_wp_spec
+	return _mine_wp_spec
+
+func _signal_waypoint() -> Dictionary:
+	var staged := _meta_vessel("tutorial_signal")
+	if staged != null and is_instance_valid(staged):
+		return {"target": "vessel", "vessel": staged, "label": "Signal echo", "icon": "scan"}
+	var sys: StarSystem = null
+	if Game.system is StarSystem and is_instance_valid(Game.system):
+		sys = Game.system as StarSystem
+	if sys == null:
+		return {"target": "planet", "label": "Scan a world", "icon": "scan"}
+	var from := Vector2.ZERO
+	var pl: Variant = Game.player
+	if pl != null and is_instance_valid(pl):
+		var pv: Variant = pl.get("vessel")
+		if pv is Vessel and is_instance_valid(pv):
+			from = Targeting.center(pv as Vessel)
+	var best_pos := Vector2.INF
+	var best_d := INF
+	var best_label := "World"
+	for be_v: Variant in sys.body_entries:
+		if not (be_v is Dictionary):
+			continue
+		var be: Dictionary = be_v
+		var kind := str(be.get("kind", ""))
+		if kind != "planet" and kind != "moon":
+			continue
+		var nv: Variant = be.get("node", null)
+		if not (nv is Node2D) or not is_instance_valid(nv):
+			continue
+		var c := (nv as Node2D).global_position
+		var d := from.distance_to(c)
+		if d < best_d:
+			best_d = d
+			best_pos = c
+			best_label = str(be.get("name", "World"))
+	for w_v: Variant in sys.wrecks:
+		if w_v is Vessel and is_instance_valid(w_v):
+			var w := w_v as Vessel
+			var wc := Targeting.center(w)
+			var wd := from.distance_to(wc)
+			if wd < best_d:
+				best_d = wd
+				best_pos = wc
+				best_label = str(w.design.name) if w.design != null and w.design.name != "" else "Derelict"
+	for a_v: Variant in sys.anomaly_nodes:
+		if a_v is Node2D and is_instance_valid(a_v):
+			var ac := (a_v as Node2D).global_position
+			var ad := from.distance_to(ac)
+			if ad < best_d:
+				best_d = ad
+				best_pos = ac
+				best_label = "Signal anomaly"
+	if best_pos.is_finite():
+		return {"world_pos": best_pos, "label": best_label, "icon": "scan"}
+	return {"target": "planet", "label": "Scan a world", "icon": "scan"}
 
 func _announce_chapter(ch: int) -> void:
 	if _announced_chapter == ch:

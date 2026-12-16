@@ -43,6 +43,7 @@ func run(t: TestCtx) -> void:
 	await _test_fresh_start(t)
 	await _test_interior_and_zoom(t)
 	await _test_tutorial_chapters(t)
+	await _test_playtest_regressions(t)
 	await _test_crew_perks(t)
 	await _test_save_and_skip(t)
 	await _cleanup(t)
@@ -383,6 +384,241 @@ func _test_tutorial_chapters(t: TestCtx) -> void:
 	t.eq(_inv.credits, 150 + 100 + 250 + 150 + 300 + 350 + 500, "all chapter rewards paid out (1800 cr total)")
 	if Game.hud is Hud:
 		t.eq((Game.hud as Hud)._feature("economy_hud"), true, "HUD shows all systems unlocked after onboarding")
+
+# =============================================================================================
+# End-to-end playtest regressions (assisted dock, F/pause latching, builder apply, mine->craft,
+# warp fuel/cargo preservation, claimed hulk cleanup, chapter 3/5 staging)
+# =============================================================================================
+
+func _step_index(id: String) -> int:
+	for i in TutorialGuide.STEPS.size():
+		if str((TutorialGuide.STEPS[i] as Dictionary).get("id", "")) == id:
+			return i
+	return -1
+
+func _step_def(id: String) -> Dictionary:
+	for st_v: Variant in TutorialGuide.STEPS:
+		if str((st_v as Dictionary).get("id", "")) == id:
+			return st_v as Dictionary
+	return {}
+
+func _test_playtest_regressions(t: TestCtx) -> void:
+	t.eq(TutorialGuide.STEPS.size(), 26, "tutorial defines all 26 onboarding steps")
+	t.ok(str(_step_def("warp").get("hint", "")).find("Pathfinder") >= 0 and str(_step_def("warp").get("hint", "")).find("helm") >= 0, "warp step hint points at the Pathfinder helm")
+	t.ok(str(_step_def("return_station").get("hint", "")).find("Own helm") >= 0, "return_station hint explains walking back to the own helm")
+	t.ok(str(_step_def("mine_ore").get("hint", "")).find("Ferrite") >= 0, "mine_ore hint names refine-able veins")
+
+	# --- assisted docking from a plain approach, plus first-F service opening ---
+	_main.call("new_game", Galaxy.DEFAULT_SEED, 0)
+	await t.step(4)
+	_player = Game.player as Player
+	_sys = Game.system as StarSystem
+	_inv = _main.get("inventory") as Inventory
+	_tut = _main.get("tutorial_guide") as TutorialGuide
+	_comms = _main.get("comms_director") as CommsDirector
+	_tut.start_tutorial(false)
+	_comms.clear_all()
+	await t.step(2)
+	var station := _sys.station_list[0] as Vessel
+	_player.place_ship(Targeting.center(station) + Vector2(-560.0, 0.0), 0.0)
+	await t.step(4)
+	t.eq(_player.boarding.has_candidate(), true, "assisted docking offers a candidate near the station hull")
+	t.eq(bool(_player.boarding.candidate.get("assisted", false)), true, "close-range fallback candidate is flagged assisted")
+	t.eq(_player.boarding.candidate_vessel, station, "assisted candidate targets the station")
+	t.eq(_player.prompt_text(), "F: Dock", "assisted candidate shows F: Dock")
+	Input.action_press("interact")
+	await t.step(2)
+	Input.action_release("interact")
+	await t.step(72)
+	t.ok(Boarding.is_docked(_player.vessel), "F completes the assisted guided dock")
+	t.eq(str(_tut.current_step().get("id", "")), "leave_cockpit", "assisted dock advances the tutorial to leave_cockpit")
+	# sit_at_helm resets the interact latch so the very first F tap opens services
+	_player.enter_on_foot()
+	await t.step(2)
+	_player.set("_f_consumed", true)
+	var sat := _player.sit_at_helm()
+	t.ok(sat, "player sits at helm")
+	t.eq(bool(_player.get("_f_consumed")), false, "sit_at_helm clears the stale F latch")
+	Input.action_press("interact")
+	await t.step(2)
+	Input.action_release("interact")
+	await t.step(4)
+	var ui := Game.ui as ScreenManager
+	t.ok(ui.is_open("services"), "the first docked F tap after sitting opens Station Services")
+	ui.close_all()
+	t.ok(int(_player.get("_map_block_frame")) >= Engine.get_physics_frames() + 1, "closing a screen arms the short pause/toggle block")
+	await t.step(4)
+	# A guide-consumed F press is ignored by the pilot interaction latch
+	GuideUI._interact_block_frame = Engine.get_physics_frames() + 2
+	Input.action_press("interact")
+	await t.step(2)
+	Input.action_release("interact")
+	await t.step(3)
+	t.eq(ui.is_open("services"), false, "interact blocked by the guide UI does not open Station Services")
+	await t.step(4)
+	Input.action_press("interact")
+	await t.step(2)
+	Input.action_release("interact")
+	await t.step(4)
+	t.ok(ui.is_open("services"), "after the guide block expires the next F tap opens Station Services")
+	ui.close_all()
+	await t.step(4)
+
+	# --- one builder visit + Apply completes open_builder and apply_refit together ---
+	_tut._step = _step_index("open_builder")
+	_tut._enter_step(_tut._step, false)
+	_comms.clear_all()
+	await t.step(2)
+	Ev.emit("screen_opened", {"name": "builder", "node": null, "args": {}})
+	Ev.emit("screen_closed", {"name": "builder", "data": {"saved": true, "design": null}})
+	await t.step(4)
+	t.eq(str(_tut.current_step().get("id", "")), "open_tactical", "one builder session + Apply completes both refit lessons")
+	t.eq(_tut.chapter(), 3, "single-visit builder refit reaches chapter 3")
+	_comms.clear_all()
+
+	# --- builder refuses removing the loaner Warp Drive during onboarding ---
+	_main.call("new_game", Galaxy.DEFAULT_SEED, 0)
+	await t.step(4)
+	_player = Game.player as Player
+	_sys = Game.system as StarSystem
+	_tut = _main.get("tutorial_guide") as TutorialGuide
+	_comms = _main.get("comms_director") as CommsDirector
+	_tut.start_tutorial(false)
+	_comms.clear_all()
+	await t.step(2)
+	var bscr: Node = _player.open_builder()
+	await t.step(2)
+	t.ok(bscr != null, "builder opens in regression setup")
+	if bscr != null:
+		var model: Variant = bscr.get("model")
+		if model != null:
+			var bm := model as BuilderModel
+			bm.remove_at(Vector2i(1, 4))
+			bscr.call("refresh_now")
+			var val: Dictionary = bscr.get("_last_validation")
+			var errs: Array = val.get("errors", []) as Array
+			var has_rule := false
+			for e_v: Variant in errs:
+				if str(e_v).find("Warp Drive") >= 0:
+					has_rule = true
+			t.eq(has_rule, true, "builder blocks removing the loaner Warp Drive during onboarding")
+		bscr.call("cancel")
+		await t.step(3)
+
+	# --- mine_ore only advances once a refine recipe is craftable ---
+	_main.call("new_game", Galaxy.DEFAULT_SEED, 0)
+	await t.step(4)
+	_player = Game.player as Player
+	_inv = _main.get("inventory") as Inventory
+	_tut = _main.get("tutorial_guide") as TutorialGuide
+	_comms = _main.get("comms_director") as CommsDirector
+	_tut.start_tutorial(false)
+	_comms.clear_all()
+	_tut._step = _step_index("mine_ore")
+	_tut._enter_step(_tut._step, false)
+	await t.step(2)
+	t.eq(_tut.call("_has_refine_ready"), false, "fresh starter bank has no refine recipe ready")
+	_inv.add("water_ice", 2)
+	await t.step(3)
+	t.eq(str(_tut.current_step().get("id", "")), "mine_ore", "mining only Gas Ice (needs Sulfur) does not advance into a dead-end craft step")
+	_inv.add("ferrite_ore", 2)
+	await t.step(3)
+	t.eq(str(_tut.current_step().get("id", "")), "craft", "mining a refine-able ore advances to craft")
+
+	# --- warp fuel stays aboard station docking and survives a refit cargo copy ---
+	_main.call("new_game", Galaxy.DEFAULT_SEED, 0)
+	await t.step(4)
+	_player = Game.player as Player
+	_sys = Game.system as StarSystem
+	_inv = _main.get("inventory") as Inventory
+	var pv: Vessel = _player.vessel
+	_inv.on_docked({"vessel": pv, "target": _sys.station_list[0]})
+	t.eq(int(pv.cargo.get("warp_fuel", 0)), 2, "station auto-store keeps warp fuel aboard the ship")
+	var rebuilt: Vessel = _player.rebuild_vessel(pv.design)
+	t.ok(rebuilt != null, "refit rebuild returns a vessel")
+	if rebuilt != null:
+		t.eq(int(rebuilt.cargo.get("warp_fuel", 0)), 2, "refit rebuild preserves warp fuel cargo")
+
+	# --- warp lesson repairs a broken Warp Drive and supplies one jump of fuel ---
+	_tut = _main.get("tutorial_guide") as TutorialGuide
+	_comms = _main.get("comms_director") as CommsDirector
+	_tut.start_tutorial(false)
+	_comms.clear_all()
+	var wv: Vessel = _player.vessel
+	for uid_v: Variant in wv.design.parts.keys():
+		var uid := int(uid_v)
+		var wp: Dictionary = wv.design.parts[uid_v]
+		if int((DB.parts.get(str(wp.get("def", "")), {}) as Dictionary).get("warp_range", 0)) > 0:
+			wv.hp[uid] = 0.0
+	wv.cargo.clear()
+	_tut._step = _step_index("warp")
+	_tut._enter_step(_tut._step, false)
+	var ws_after := _player.warp_stats()
+	t.eq(bool(ws_after.get("can_warp", false)), true, "entering the warp lesson restores a usable Warp Drive and jump fuel")
+
+	# --- chapter 3 targets spawn near the pilot, are fragile, and are not dockable ---
+	_main.call("new_game", Galaxy.DEFAULT_SEED, 0)
+	await t.step(4)
+	_player = Game.player as Player
+	_tut = _main.get("tutorial_guide") as TutorialGuide
+	_comms = _main.get("comms_director") as CommsDirector
+	_tut.start_tutorial(false)
+	_comms.clear_all()
+	_tut._step = _step_index("destroy_target")
+	_tut._enter_step(_tut._step, false)
+	await t.step(36)
+	var training := _main.call("_staged_vessel", "tutorial_training") as Vessel
+	t.ok(training != null and is_instance_valid(training), "chapter 3 training drone is staged")
+	if training != null:
+		var dist := Targeting.center(training).distance_to(_player.vessel_center())
+		t.ok(dist < 800.0, "training drone spawns near the pilot (%.0f px)" % dist)
+		var ratio := 9.0
+		for uid2_v: Variant in training.design.parts.keys():
+			var uid2 := int(uid2_v)
+			var mx := training.part_hp_max(uid2)
+			if mx > 0.0:
+				ratio = minf(ratio, float(training.hp.get(uid2, 0.0)) / mx)
+		t.ok(ratio <= 0.35, "training drone hull is weakened for a quick first kill (%.2f max hp ratio)" % ratio)
+	t.eq(_player.boarding.has_candidate(), false, "practice targets are never offered as dock candidates")
+
+	# --- claiming the staged raider keeps the claimed hulk after chapter cleanup ---
+	_main.call("new_game", Galaxy.DEFAULT_SEED, 0)
+	await t.step(4)
+	_player = Game.player as Player
+	_tut = _main.get("tutorial_guide") as TutorialGuide
+	_comms = _main.get("comms_director") as CommsDirector
+	_tut.start_tutorial(false)
+	_comms.clear_all()
+	_tut._step = _step_index("claim_ship")
+	_tut._enter_step(_tut._step, false)
+	await t.step(36)
+	var hulk := _main.call("_staged_vessel", "tutorial_boarding") as Vessel
+	t.ok(hulk != null and is_instance_valid(hulk), "chapter 4 raider hulk is staged")
+	if hulk != null:
+		Ev.emit("vessel_claimed", {"vessel": hulk})
+		await t.step(6)
+		t.ok(is_instance_valid(hulk) and not hulk.is_queued_for_deletion(), "claimed raider hulk survives tutorial staging cleanup")
+		t.eq(str(_tut.current_step().get("id", "")), "warp", "claiming the raider advances to the warp lesson")
+		t.eq(hulk.team, C.TEAM_PLAYER, "claimed raider stays on the player team")
+
+	# --- chapter 5 signal echo is staged near the arrival point ---
+	_main.call("new_game", Galaxy.DEFAULT_SEED, 0)
+	await t.step(4)
+	_player = Game.player as Player
+	_tut = _main.get("tutorial_guide") as TutorialGuide
+	_waypoints = _main.get("waypoints") as WaypointSystem
+	_comms = _main.get("comms_director") as CommsDirector
+	_tut.start_tutorial(false)
+	_comms.clear_all()
+	_tut._step = _step_index("scan_signal")
+	_tut._enter_step(_tut._step, false)
+	await t.step(36)
+	var sig := _main.call("_staged_vessel", "tutorial_signal") as Vessel
+	t.ok(sig != null and is_instance_valid(sig), "chapter 5 signal echo wreck is staged")
+	var sig_wp := _waypoints.resolve(_player)
+	t.eq(str(sig_wp.get("label", "")), "Signal echo", "scan_signal waypoint labels the staged signal echo")
+	t.ok(float(sig_wp.get("distance", 99999.0)) < 1000.0, "scan_signal waypoint is close to the player (%.0f px)" % float(sig_wp.get("distance", 99999.0)))
+	_comms.clear_all()
 
 # =============================================================================================
 # Crew perks

@@ -20,6 +20,9 @@ signal dock_aborted(vessel)
 
 const REACH_PX := 120.0
 const TOL_DEG := 35.0
+## Assisted docking fallback: a clamp already close to the target hull (any orientation) can be
+## eased into the nearest valid dock pose. Makes the first docking lesson forgiving for new pilots.
+const ASSIST_REACH_PX := 300.0
 const EASE_TIME := 1.0
 const DIRS4: Array[Vector2i] = [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)]
 
@@ -109,6 +112,9 @@ func find_candidate(pv: Vessel) -> Dictionary:
 		var t: Vessel = n_v as Vessel
 		if t == pv or not is_instance_valid(t) or t.is_queued_for_deletion() or t.design == null:
 			continue
+		# Lesson targets / signal echoes are never docking partners (pressing F must not latch on).
+		if bool(t.get_meta("tutorial_training", false)) or bool(t.get_meta("tutorial_pirate", false)) or bool(t.get_meta("tutorial_signal", false)):
+			continue
 		var cand_v: Variant = pv.dock_candidate(t, REACH_PX, TOL_DEG)
 		if not (cand_v is Dictionary):
 			continue
@@ -119,6 +125,14 @@ func find_candidate(pv: Vessel) -> Dictionary:
 			# public helpers it uses: dock_transform() gives the exact pose and can_dock() is
 			# guaranteed to agree with it once the vessel has eased there.
 			cand = _loose_candidate(pv, t)
+		if not bool(cand.get("ok", false)) and _assist_dock_target(t):
+			# Forgiving fallback: near a friendly/neutral hull or derelict, ignore clamp
+			# orientation and ease into the nearest valid dock pose instead of leaving a new
+			# pilot stuck against the hull. Hostile warships are never auto-docked.
+			var assisted := _loose_candidate(pv, t, ASSIST_REACH_PX, 180.0)
+			if bool(assisted.get("ok", false)):
+				assisted["assisted"] = true
+				cand = assisted
 		if not bool(cand.get("ok", false)):
 			continue
 		var d := float(cand.get("dist", INF))
@@ -127,11 +141,18 @@ func find_candidate(pv: Vessel) -> Dictionary:
 			best = {"ok": true, "vessel": t, "cand": cand, "dist": d}
 	return best
 
+func _assist_dock_target(t: Vessel) -> bool:
+	if t == null or not is_instance_valid(t):
+		return false
+	if t.is_derelict or t.has_meta("wreck"):
+		return true
+	return t.team == C.TEAM_PLAYER or t.team == C.TEAM_NEUTRAL or t.team == C.TEAM_MERIDIAN
+
 ## Fallback guided-dock search: a clamp whose mouth is within REACH_PX of a target hull cell
 ## centre and which faces that cell's open exterior face within TOL_DEG degrees. Returns the same
 ## dictionary shape as Vessel.dock_candidate() (ok / clamp_uid / cell / side / dist / angle / pose).
-func _loose_candidate(pv: Vessel, target: Vessel) -> Dictionary:
-	var res := {"ok": false, "clamp_uid": 0, "cell": Vector2i.ZERO, "side": 0, "dist": INF, "angle": INF, "pose": Transform2D.IDENTITY, "reason": ""}
+func _loose_candidate(pv: Vessel, target: Vessel, reach_px: float = REACH_PX, tol_deg: float = TOL_DEG) -> Dictionary:
+	var res := {"ok": false, "clamp_uid": 0, "cell": Vector2i.ZERO, "side": 0, "dist": INF, "angle": INF, "pose": Transform2D.IDENTITY, "reason": "", "assisted": false}
 	if pv == null or target == null or not is_instance_valid(pv) or not is_instance_valid(target):
 		return res
 	if pv.design == null or target.design == null or pv.docked_to != null or target.docked_to != null:
@@ -140,7 +161,7 @@ func _loose_candidate(pv: Vessel, target: Vessel) -> Dictionary:
 	var xf_b: Transform2D = target.global_transform
 	var inv_b: Transform2D = xf_b.affine_inverse()
 	var part_px := float(C.PART)
-	var cos_tol: float = cos(deg_to_rad(TOL_DEG))
+	var cos_tol: float = cos(deg_to_rad(tol_deg))
 	var best := INF
 	var target_cells: Array = []
 	for t_uid_v: Variant in target.design.parts.keys():
@@ -181,7 +202,7 @@ func _loose_candidate(pv: Vessel, target: Vessel) -> Dictionary:
 				var cell: Vector2i = cell_v
 				var cell_w: Vector2 = xf_b * _cell_centre(cell)
 				var disp: float = cell_w.distance_to(mouth_w)
-				if disp > REACH_PX or disp >= best:
+				if disp > reach_px or disp >= best:
 					continue
 				for side in 4:
 					var sdir_v: Vector2 = C.facing(side)
@@ -196,7 +217,7 @@ func _loose_candidate(pv: Vessel, target: Vessel) -> Dictionary:
 					var pose: Transform2D = pv.dock_transform(target, cuid, cell, side)
 					var pose_disp: float = pose.origin.distance_to(xf_a.origin)
 					var pose_ang: float = absf(angle_difference(pose.get_rotation(), xf_a.get_rotation()))
-					if pose_disp > REACH_PX or rad_to_deg(pose_ang) > TOL_DEG:
+					if pose_disp > reach_px or rad_to_deg(pose_ang) > tol_deg:
 						continue
 					# Where does our clamp cell end up on the target? It must be an empty cell.
 					var clamp_pose_w: Vector2 = pose * _cell_centre(c3)
@@ -388,6 +409,10 @@ func _complete_dock(pv: Vessel, target: Vessel) -> void:
 		ti.hatches_enabled = true
 	pv.interior_visible = true
 	target.interior_visible = true
+	if is_instance_valid(pv):
+		pv.grant_collision_grace(1800)
+	if target != null and is_instance_valid(target):
+		target.grant_collision_grace(1800)
 	dock_cand = {}
 	target_vessel = null
 	_vessel = null
@@ -469,6 +494,7 @@ func undock_now(pv: Vessel) -> bool:
 	for v: Vessel in component:
 		if v == null or not is_instance_valid(v):
 			continue
+		v.grant_collision_grace(1800)
 		var inter: ShipInterior = v.get_interior()
 		if inter != null:
 			inter.close_dock_doors()

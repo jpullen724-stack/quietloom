@@ -332,6 +332,12 @@ hostile fleet:
   *Juno Pell* (quartermaster), *Tarn Ives* (prospector), *Sefa Orr* (gunnery), *Kael Ryn*
   (salvage broker) and *Lio Marrow* (archivist) call you on comms, teach one thing at a time and
   hand out the tutorial contracts. The intro can be skipped to free flight from the card.
+- **26-step onboarding:** one-action lessons across 7 chapters, with per-step progress dots
+  (`CH n / 7`). Onboarding now includes assisted docking near a station/derelict hull, fragile
+  practice targets staged beside the pilot, an ore-vein waypoint on the homeworld, single-visit
+  builder refit, warp fuel kept in ship cargo across station docking and refits, a guard that
+  keeps the loaner's Warp Drive fitted during the lessons, and a signal-echo wreck staged near
+  the first warp arrival point.
 - **Always one objective + waypoint:** a compact objective card sits top-right; a single amber
   waypoint marker/distance (or edge arrow) points at the next thing; contextual hints disappear
   once done. The HUD only reveals widgets as chapters unlock them.
@@ -528,9 +534,12 @@ physical key codes, so WASD stays in the same place on any keyboard layout.
   services, ...). Shared room edges get doors; the cut-away view shows rooms, doors, props, machines,
   pileups of crates/bunks/terminals/helms, fog of war for unseen rooms, fire, smoke, breaches and
   atmosphere/pressure per room.
-- **Docking:** approach a docking clamp on a station or ship and press `F` when prompted; a guided
-  ease latches you flush and opens matching dock doors on both hulls. Hold `F` to undock. You can
-  walk between docked vessels.
+- **Docking:** approach a station, friendly ship or derelict and press `F` when prompted; close to
+  the hull (within ~300 px) a forgiving guided clamp eases you into the nearest valid dock pose
+  even if you are not perfectly aligned (hostile warships and lesson targets are never auto-docked).
+  The guided ease latches you flush and opens matching dock doors on both hulls. Hold `F` to undock.
+  You can walk between docked vessels. Warp fuel stays in ship cargo across station docking, and
+  docking with a Warp Drive fitted loads banked warp fuel back aboard.
 - **Boarding:** leave your cockpit with `F` to stand inside your own ship, or dock and walk into a
   station/wreck/pirate hull. Crewed ships have patrols, guards and civilians with vision cones,
   light/sneak/smoke modifiers, hearing, noise investigation, alert states and internal turrets.
@@ -722,8 +731,9 @@ physical key codes, so WASD stays in the same place on any keyboard layout.
 7. Land on a planet (`L` low and slow), step outside with `F`, and hold `RMB` on ore tiles to mine;
    use crafting and upgrades to turn raw ore into better gear and parts. Watch your O2 and hazard
    meters in hostile weather/atmospheres.
-8. Upgrade your warp drive and buy/craft warp fuel before jumping far; check the galaxy map's range
-   rings and danger estimates before warping.
+8. Upgrade your warp drive and buy/craft warp fuel before jumping far; warp fuel bought or crafted
+   into the station bank loads back aboard when you dock with a Warp Drive fitted. Check the galaxy
+   map's range rings and danger estimates before warping.
 
 ---
 

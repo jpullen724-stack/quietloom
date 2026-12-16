@@ -110,6 +110,7 @@ var _dock_side: int = 0
 var _dock_prev_freeze: bool = false
 var _dock_prev_freeze_mode: int = RigidBody2D.FREEZE_MODE_STATIC
 var _dock_sig_connected: bool = false
+var _collision_grace_until_ms: int = 0
 # Fragments created from inside _integrate_forces are spawned deferred (physics queries are flushing).
 var _pending_frags: Array[Dictionary] = []
 var _pending_spawn_scheduled: bool = false
@@ -928,7 +929,14 @@ func _entry_active(uid: int, ch: String) -> bool:
 
 # --- collision damage -----------------------------------------------------------------------
 
+## Brief grace after docking / undocking: flush hulls are shoved apart by physics, which must not
+## chip parts off the ship (including the tutorial loaner's only Warp Drive).
+func grant_collision_grace(ms: int = 1600) -> void:
+	_collision_grace_until_ms = maxi(_collision_grace_until_ms, Time.get_ticks_msec() + maxi(ms, 0))
+
 func _handle_collisions(state: PhysicsDirectBodyState2D) -> void:
+	if Time.get_ticks_msec() < _collision_grace_until_ms:
+		return
 	var n := state.get_contact_count()
 	if n <= 0:
 		return

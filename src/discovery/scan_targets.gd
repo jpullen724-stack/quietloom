@@ -317,6 +317,9 @@ static func pilot_candidates(sys: StarSystem, galaxy: Galaxy, from: Vector2, for
 		var ov := n_v as Vessel
 		if ov == self_vessel or ov.is_queued_for_deletion() or ov.design == null:
 			continue
+		# Never present the player's own ships / claimed fleet as survey discoveries.
+		if ov.team == C.TEAM_PLAYER:
+			continue
 		if bool(ov.get_meta("station", false)) or bool(ov.get_meta("wreck", false)):
 			continue
 		var oc := Targeting.center(ov)

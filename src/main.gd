@@ -997,11 +997,56 @@ func _on_weather_changed(d: Dictionary) -> void:
 func _on_tutorial_changed(_data: Dictionary) -> void:
 	_sync_tutorial_staging()
 
+## True when a staged vessel is now the player's own ship / claimed prize / occupied ship and must
+## never be freed by tutorial cleanup (e.g. the claimed raider hulk at the end of chapter 4).
+func _vessel_protected_from_cleanup(v: Vessel) -> bool:
+	if v == null or not is_instance_valid(v):
+		return true
+	if v.team == C.TEAM_PLAYER or v.has_meta("claimed_from"):
+		return true
+	if fleet != null and is_instance_valid(fleet) and fleet.is_owned(v):
+		return true
+	var pl := Game.player as Player
+	if pl != null and is_instance_valid(pl):
+		if pl.vessel == v:
+			return true
+		var cv: Variant = pl.get("character")
+		if cv is Character and is_instance_valid(cv) and (cv as Character).vessel == v:
+			return true
+	return false
+
 func _clear_staged_vessels() -> void:
-	for v_v: Variant in _staged_vessels:
-		if v_v is Vessel and is_instance_valid(v_v) and not (v_v as Vessel).is_queued_for_deletion() and (v_v as Vessel).is_inside_tree():
-			(v_v as Vessel).queue_free()
-	_staged_vessels.clear()
+	for i in range(_staged_vessels.size() - 1, -1, -1):
+		var v_v: Vessel = _staged_vessels[i]
+		_staged_vessels.remove_at(i)
+		if not is_instance_valid(v_v) or v_v.is_queued_for_deletion():
+			continue
+		if _vessel_protected_from_cleanup(v_v):
+			v_v.set_meta("tutorial_staged", false)
+			continue
+		if v_v.is_inside_tree():
+			v_v.queue_free()
+
+## Drops staged tutorial ships from earlier lessons (never claimed / occupied / docked ones).
+func _prune_staged_obsolete(keep_keys: Array[String]) -> void:
+	for i in range(_staged_vessels.size() - 1, -1, -1):
+		var v_v: Vessel = _staged_vessels[i]
+		if not is_instance_valid(v_v) or v_v.is_queued_for_deletion():
+			_staged_vessels.remove_at(i)
+			continue
+		var keep := false
+		for k: String in keep_keys:
+			if bool(v_v.get_meta(k, false)):
+				keep = true
+				break
+		if keep:
+			continue
+		_staged_vessels.remove_at(i)
+		if _vessel_protected_from_cleanup(v_v):
+			v_v.set_meta("tutorial_staged", false)
+			continue
+		if v_v.is_inside_tree():
+			v_v.queue_free()
 
 func _staged_vessel(meta_key: String) -> Vessel:
 	for i in range(_staged_vessels.size() - 1, -1, -1):
@@ -1034,20 +1079,70 @@ func _ensure_staged(meta_key: String, design: ShipDesign, side: float, along: fl
 	var have := _staged_vessel(meta_key)
 	if have != null:
 		return have
+	return _ensure_staged_at(meta_key, design, _stage_pos(side, along), team, derelict, 1.0)
+
+func _ensure_staged_at(meta_key: String, design: ShipDesign, pos: Vector2, team: int, derelict: bool, hp_frac: float = 1.0) -> Vessel:
+	var have := _staged_vessel(meta_key)
+	if have != null:
+		return have
 	if system == null or not is_instance_valid(system) or design == null:
 		return null
 	var v := Vessel.new()
 	v.name = "Tutorial_" + meta_key
 	system.add_child(v)
-	v.setup(design, {"team": team, "pos": _stage_pos(side, along), "rot": 0.0, "derelict": derelict})
+	v.setup(design, {"team": team, "pos": pos, "rot": 0.0, "derelict": derelict})
 	v.linear_velocity = Vector2.ZERO
 	v.angular_velocity = 0.0
 	if derelict:
 		v.is_derelict = true
+	if hp_frac < 1.0:
+		# Lesson targets are intentionally fragile so a new pilot's first bursts land clearly.
+		for uid_v: Variant in v.hp.keys():
+			v.hp[uid_v] = maxf(1.0, float(v.hp[uid_v]) * hp_frac)
+		v.shield = 0.0
 	v.set_meta(meta_key, true)
 	v.set_meta("tutorial_staged", true)
 	_staged_vessels.append(v)
 	return v
+
+## Spawn point relative to the player's current ship, rotated away from bodies and the station so
+## chapter 3 practice targets appear right beside the pilot instead of back at the station.
+func _stage_pos_near_player(offset: Vector2, clearance: float = 150.0) -> Vector2:
+	var base := system.main_station_pos + Vector2(-560.0, 240.0)
+	var pl := Game.player as Player
+	var own_v: Vessel = null
+	if pl != null and is_instance_valid(pl):
+		var pv: Variant = pl.get("vessel")
+		if pv is Vessel and is_instance_valid(pv):
+			own_v = pv as Vessel
+			base = Targeting.center(own_v)
+	for i in 8:
+		var pos := base + offset.rotated(float(i) * TAU / 8.0)
+		if pos.distance_to(system.star_pos) < system.star_lethal_radius() * 1.8:
+			continue
+		if not system.body_at(pos, clearance).is_empty():
+			continue
+		var blocked := false
+		for st_v: Variant in system.station_list:
+			if st_v is Vessel and is_instance_valid(st_v) and pos.distance_to(Targeting.center(st_v as Vessel)) < 520.0:
+				blocked = true
+				break
+		if blocked:
+			continue
+		# Keep clear of other ships (e.g. a claimed hulk still docked to the Pathfinder).
+		for n_v: Node in get_tree().get_nodes_in_group("vessels"):
+			if not (n_v is Vessel) or not is_instance_valid(n_v):
+				continue
+			var ov := n_v as Vessel
+			if ov == own_v or ov.is_queued_for_deletion():
+				continue
+			if pos.distance_to(Targeting.center(ov)) < 320.0:
+				blocked = true
+				break
+		if blocked:
+			continue
+		return pos
+	return base + offset
 
 ## Tutorial ships are peaceful practice targets / derelicts: remove any crew the ambient
 ## CrewSpawner put aboard them, but leave real derelicts elsewhere untouched.
@@ -1083,10 +1178,32 @@ func _sync_tutorial_staging() -> void:
 		return
 	var ch := tutorial_guide.chapter()
 	var sid := str(tutorial_guide.current_step().get("id", ""))
-	if ch >= 5:
+	if ch == 0:
 		_clear_staged_vessels()
 		return
-	if ch == 0:
+	# Keep only the ships the active lesson needs; claimed/occupied ships are always protected.
+	var keep: Array[String] = []
+	if ch == 1:
+		keep.append("tutorial_derelict")
+	elif ch == 3:
+		keep.append("tutorial_training")
+		keep.append("tutorial_pirate")
+	elif ch == 4:
+		keep.append("tutorial_boarding")
+	elif ch == 5 and sid == "scan_signal":
+		keep.append("tutorial_signal")
+	_prune_staged_obsolete(keep)
+	if ch == 5:
+		# Chapter 5 finale: place a drifting signal echo right beside the arrival point so the
+		# last lesson is a short scan, not a 50 km flight across an empty system.
+		if sid == "scan_signal":
+			var sig := ExampleDesigns.wreck()
+			sig.name = "Signal Echo"
+			sig.paint = 4
+			_ensure_staged_at("tutorial_signal", sig, _stage_pos_near_player(Vector2(340.0, -90.0)), C.TEAM_NEUTRAL, true)
+		_pacify_staged_vessels()
+		return
+	if ch > 5:
 		_clear_staged_vessels()
 		return
 	# Chapter 1: a safe, guaranteed derelict just off Meridian Station for the salvage lesson.
@@ -1094,24 +1211,28 @@ func _sync_tutorial_staging() -> void:
 		var d := ExampleDesigns.hauler()
 		d.name = "Derelict Mule"
 		d.paint = 6
+		d.meta["role"] = "Derelict Mule"
 		_ensure_staged("tutorial_derelict", d, 620.0, 160.0, C.TEAM_NEUTRAL, true)
-	# Chapter 3: practice drone then a lone passive scout, both safe to learn gunnery on.
+	# Chapter 3: practice drone then a lone passive scout, staged beside the pilot and fragile
+	# enough that a first burst of pulse-laser fire destroys them in a few seconds.
 	if ch == 3:
 		if sid == "open_tactical" or sid == "destroy_target":
 			var td := ExampleDesigns.starter_drone()
 			td.name = "Training Drone"
 			td.paint = 6
-			_ensure_staged("tutorial_training", td, -560.0, 240.0, C.TEAM_PIRATE, false)
+			_ensure_staged_at("tutorial_training", td, _stage_pos_near_player(Vector2(-380.0, -180.0)), C.TEAM_PIRATE, false, 0.3)
 		if sid == "defeat_pirate":
 			var pd := ExampleDesigns.starter_ship()
 			pd.name = "Rust Scout"
 			pd.paint = 2
-			_ensure_staged("tutorial_pirate", pd, -880.0, 120.0, C.TEAM_PIRATE, false)
+			_ensure_staged_at("tutorial_pirate", pd, _stage_pos_near_player(Vector2(-420.0, 150.0)), C.TEAM_PIRATE, false, 0.3)
 	# Chapter 4: a crewless raider hulk to board and claim.
 	if ch == 4 and (sid == "board_pirate" or sid == "claim_ship"):
 		var bd := ExampleDesigns.hauler()
 		bd.name = "Raider Hulk"
 		bd.paint = 2
+		# Distinct discovery role so scanning it does not reuse the Derelict Mule's log entry.
+		bd.meta["role"] = "Raider Hulk"
 		_ensure_staged("tutorial_boarding", bd, 980.0, 90.0, C.TEAM_NEUTRAL, true)
 	_pacify_staged_vessels()
 

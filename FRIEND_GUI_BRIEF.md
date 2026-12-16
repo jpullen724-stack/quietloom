@@ -119,7 +119,13 @@ Files already restyled (first pass, may still have rough edges / leftover hard-c
   `ServicesScreen`, `MarketScreen`, `MissionsScreen`, `Hud` helpers like `binding_slots()`,
   `binding_icon()`, `target_state()`, etc.).
 - Input consumption: when a comms call / intro / controls / crew panel is open, `GuideUI`
-  consumes F / click / Enter / Esc so they don't fire guns or toggle gameplay.
+  consumes F / click / Enter / Esc and arms a short static interact block (`GuideUI.interact_blocked()`)
+  so dismissing dialogue never triggers docked F actions, crate/sit interactions, or fires guns.
+  Keep that block in mind when adding new polled interact handlers in `Player` / `OnFootPlayer`.
+- Objective card header uses 1-based `CH n / 7` and draws one dot per step (26 total) coloured by
+  `step.index`; `GuideUI` no longer has a stale `STEPS_COUNT` constant.
+- Closing any `ScreenManager` screen arms a short `Player._map_block_frame` guard so the closing key
+  (Esc on services/inventory, Apply in builder, etc.) cannot immediately reopen pause or a screen.
 - `H` opens controls overlay while the tutorial manager exists (HUD ignores H then).
 - Save keys and `save_data()/load_data()` contracts for `inventory`, `tutorial`, `ship_crew`.
 - Run at least: `redesign`, `polish`, `main_menu`, `settings_screen`, `market`, `onfoot`,
@@ -130,6 +136,9 @@ Files already restyled (first pass, may still have rough edges / leftover hard-c
 - HUD status panel is still a fairly large text block; could become compact instrument bars.
 - Inventory / galaxy map / tactical map / logbook still inherit some generic leftover colors.
 - Some old strings in existing files contain mojibake (`A�` etc. from an earlier encoding pass).
-- Tutorial staging vessels are simple clones of existing designs + a passive pirate target;
-  combat onboarding is intentionally gentle.
+- Tutorial staging vessels are simple clones of existing designs (training drone / pirate scout
+  at 30 % max part HP, staged beside the pilot; chapter 5 stages a nearby signal-echo wreck);
+  combat onboarding is intentionally gentle and lesson targets are never dock candidates.
+- Builder validation blocks removing the loaner's last Warp Drive while onboarding is active, so
+  players experimenting in the builder cannot dead-end the later warp lesson.
 - `guide_ui` uses fallback draws; hover/press states on its buttons are not animated.
