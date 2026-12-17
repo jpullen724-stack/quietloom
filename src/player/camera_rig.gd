@@ -13,6 +13,10 @@ extends Camera2D
 ## it within limits. Trauma-based screen shake is applied through `offset`, so the camera is always
 ## exactly centred again once the trauma has decayed (~0.6 s).
 
+## 2.5D oblique projection: when Settings.view_25d is on the world is foreshortened vertically
+## (like a top-down camera tilted toward the player) instead of straight overhead. Mouse/world
+## conversions already use the non-uniform camera zoom component-wise.
+const TILT_Y_25D := 0.78
 const PILOT_ZOOM_SMALL := 1.00      # small ship in pilot mode (was 0.75; tiny on 1600x900)
 const PILOT_ZOOM_HUGE := 0.40       # huge ship in pilot mode
 const ON_FOOT_ZOOM := 3.20          # on foot inside a vessel (was 2.6; starter interior read small)
@@ -84,7 +88,7 @@ func _ready() -> void:
 	position_smoothing_enabled = false
 	offset = Vector2.ZERO
 	_zoom_current = clampf(_zoom_current, ZOOM_MIN, ZOOM_MAX)
-	zoom = Vector2(_zoom_current, _zoom_current)
+	zoom = _zoom_vec(_zoom_current)
 	_noise = FastNoiseLite.new()
 	_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	_noise.seed = 0x51A4E
@@ -119,7 +123,7 @@ func set_target(node: Node2D, radius: float = -1.0) -> void:
 		_has_xf = true
 	if not had:
 		_zoom_current = _goal_zoom()
-		zoom = Vector2(_zoom_current, _zoom_current)
+		zoom = _zoom_vec(_zoom_current)
 		_position_on_target_now()
 
 func get_target() -> Node2D:
@@ -339,7 +343,20 @@ func _update_zoom(delta: float) -> void:
 	var goal := _goal_zoom()
 	_zoom_current = lerpf(_zoom_current, goal, 1.0 - exp(-ZOOM_SMOOTH * delta))
 	_zoom_current = clampf(_zoom_current, ZOOM_MIN, ZOOM_MAX_INTERIOR if interior else ZOOM_MAX)
-	zoom = Vector2(_zoom_current, _zoom_current)
+	zoom = _zoom_vec(_zoom_current)
+
+## Vertical foreshortening factor for the current view mode (1.0 = straight overhead top-down,
+## TILT_Y_25D = angled 2.5D oblique view). Read from Settings.view_25d so the toggle is live.
+static func tilt_y() -> float:
+	if Settings != null:
+		var d25: Variant = Settings.get_value("view_25d")
+		if d25 != null and not bool(d25):
+			return 1.0
+	return TILT_Y_25D
+
+## Camera2D zoom vector for a scalar zoom level, including the 2.5D vertical tilt.
+static func _zoom_vec(z: float) -> Vector2:
+	return Vector2(z, z * tilt_y())
 
 func _update_shake(delta: float) -> void:
 	if _trauma > 0.0:

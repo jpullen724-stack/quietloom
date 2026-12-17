@@ -153,7 +153,14 @@ func _test_camera(t: TestCtx) -> void:
 	await t.step(30)
 	t.approx(cam.radius(), 121.75, 3.0, "camera radius derived from the starter ship bounds")
 	t.approx(cam.zoom.x, CameraRig.PILOT_ZOOM_SMALL, 0.02, "small ship pilot zoom ~0.75")
-	t.approx(cam.zoom.y, cam.zoom.x, 0.0001, "zoom is uniform")
+	t.approx(cam.zoom.y, cam.zoom.x * CameraRig.tilt_y(), 0.0001, "2.5D view uses angled vertical foreshortening")
+	# Turning 2.5D off restores a straight top-down uniform camera.
+	var saved_25d: Variant = Settings.get_value("view_25d")
+	Settings.set_value("view_25d", false, false)
+	await t.step(3)
+	t.approx(cam.zoom.y, cam.zoom.x, 0.0001, "2.5D off restores uniform top-down zoom")
+	Settings.set_value("view_25d", saved_25d, false)
+	await t.step(3)
 	t.lt(cam.get_screen_center_position().distance_to(_focus_world(v)), 30.0, "camera centred on the ship")
 
 	# Zoom from radius: huge target -> ~0.40.
