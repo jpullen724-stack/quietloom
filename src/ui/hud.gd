@@ -809,7 +809,8 @@ func _draw_hint() -> void:
 			y += HINT_LINE_H
 			_hint_line(x, y, [["7/8/9", "medkit / O2 / cell"], [Keys.label("inventory"), "inventory"], ["Esc", "pause"]], key_col, d_col)
 		else:
-			_hint_line(x, y, [[Keys.label("fire"), "fire"], [Keys.label("reload"), "reload"], [Keys.label("melee"), "melee"]], key_col, d_col)
+			var stowed_hint: bool = ofp_hint != null and ofp_hint.weapons_stowed()
+			_hint_line(x, y, [[Keys.label("fire"), "stowed (safe zone)" if stowed_hint else "fire"], [Keys.label("reload"), "reload"], [Keys.label("melee"), "melee"]], key_col, d_col)
 			y += HINT_LINE_H
 			_hint_line(x, y, [[Keys.label("gadget"), "gadget"], [Keys.label("aim"), "cycle"], ["1-4", "weapon"]], key_col, d_col)
 			y += HINT_LINE_H
@@ -1423,36 +1424,44 @@ func _draw_onfoot_weapon(ofp: OnFootPlayer) -> void:
 	var x := rect.position.x + 14.0
 	var y := rect.position.y
 	var iw := rect.size.x - 28.0
-	var wid: String = ofp.weapon_id()
-	var w: Dictionary = OnFootData.weapon(wid)
-	var idx: int = OnFootData.WEAPON_ORDER.find(wid)
-	if idx < 0:
-		idx = 0
+	var hs: Dictionary = ofp.weapon_hud_state()
+	var stowed: bool = bool(hs.get("stowed", false))
+	var wid: String = str(hs.get("weapon_id", ofp.weapon_id()))
 	var icon_name := "gun_" + wid
 	if Art.has("icon:" + icon_name):
 		var tex: Texture2D = Art.tex("icon:" + icon_name)
 		if tex != null:
-			draw_texture_rect(tex, Rect2(x, y + 10.0, 34.0, 34.0), false, Color(1.0, 1.0, 1.0, 0.95))
-	_text_left(Vector2(x + 42.0, y + 24.0), ofp.weapon_name().to_upper(), 15, UiTheme.TEXT)
-	_text_left(Vector2(x + 42.0, y + 41.0), "WEAPON %d / %d" % [idx + 1, OnFootData.WEAPON_ORDER.size()], 11, UiTheme.TEXT_FAINT)
-	var atxt: String = ofp.ammo_text()
-	var acol := UiTheme.TEAL
-	if atxt == "0":
-		acol = UiTheme.RED.lerp(Color(1.0, 0.75, 0.7, 1.0), 0.5 + 0.5 * sin(_time * 10.0))
-	_text_right(x + iw, y + 42.0, atxt, 28, acol)
-	var uses_ammo: bool = not w.is_empty() and bool(w.get("ammo", true))
-	if ofp.is_reloading():
-		var rp: float = ofp.reload_progress()
+			var icon_a: float = 0.26 if stowed else 0.95
+			draw_texture_rect(tex, Rect2(x, y + 10.0, 34.0, 34.0), false, Color(1.0, 1.0, 1.0, icon_a))
+	if stowed:
+		# Friendly station / safe hub: guns are put away, so show STOWED / SAFE ZONE instead of
+		# the loaded weapon and ammo count.
+		_text_left(Vector2(x + 42.0, y + 24.0), str(hs.get("title", CombatRules.STOWED_TITLE)), 15, UiTheme.TEAL_SOFT)
+		_text_left(Vector2(x + 42.0, y + 41.0), str(hs.get("subtitle", CombatRules.STOWED_ZONE_LABEL)), 11, UiTheme.TEXT_FAINT)
+		_text_right(x + iw, y + 42.0, str(hs.get("weapon_name", "")).to_upper(), 11, UiTheme.TEXT_FAINT)
 		draw_rect(Rect2(x, y + 57.0, iw, 6.0), UiTheme.BG_TRACK, true)
-		draw_rect(Rect2(x, y + 57.0, iw * rp, 6.0), UiTheme.AMBER, true)
-		_text_left(Vector2(x, y + 78.0), "RELOADING  %d%%" % roundi(rp * 100.0), 12, UiTheme.AMBER)
-	elif uses_ammo and int(ofp.ammo_count()) <= 0:
-		_text_left(Vector2(x, y + 78.0), "EMPTY  ·  %s reload" % Keys.label("reload"), 12, UiTheme.RED)
-	elif ofp.is_hacking():
-		var hs: Dictionary = ofp.hack_state()
-		_text_left(Vector2(x, y + 78.0), str(hs.get("label", "")).to_upper(), 12, UiTheme.TEAL_SOFT)
+		_text_left(Vector2(x, y + 78.0), str(hs.get("status", CombatRules.STOWED_STATUS)), 12, UiTheme.TEAL_SOFT)
 	else:
-		_text_left(Vector2(x, y + 78.0), "%s  reload" % Keys.label("reload"), 12, UiTheme.TEXT_FAINT)
+		_text_left(Vector2(x + 42.0, y + 24.0), str(hs.get("title", ofp.weapon_name().to_upper())), 15, UiTheme.TEXT)
+		_text_left(Vector2(x + 42.0, y + 41.0), str(hs.get("subtitle", "")), 11, UiTheme.TEXT_FAINT)
+		var atxt: String = str(hs.get("ammo_text", ofp.ammo_text()))
+		var acol := UiTheme.TEAL
+		if atxt == "0":
+			acol = UiTheme.RED.lerp(Color(1.0, 0.75, 0.7, 1.0), 0.5 + 0.5 * sin(_time * 10.0))
+		_text_right(x + iw, y + 42.0, atxt, 28, acol)
+		var uses_ammo: bool = bool(hs.get("uses_ammo", false))
+		if ofp.is_reloading():
+			var rp: float = ofp.reload_progress()
+			draw_rect(Rect2(x, y + 57.0, iw, 6.0), UiTheme.BG_TRACK, true)
+			draw_rect(Rect2(x, y + 57.0, iw * rp, 6.0), UiTheme.AMBER, true)
+			_text_left(Vector2(x, y + 78.0), "RELOADING  %d%%" % roundi(rp * 100.0), 12, UiTheme.AMBER)
+		elif uses_ammo and int(ofp.ammo_count()) <= 0:
+			_text_left(Vector2(x, y + 78.0), "EMPTY  ·  %s reload" % Keys.label("reload"), 12, UiTheme.RED)
+		elif ofp.is_hacking():
+			var hk: Dictionary = ofp.hack_state()
+			_text_left(Vector2(x, y + 78.0), str(hk.get("label", "")).to_upper(), 12, UiTheme.TEAL_SOFT)
+		else:
+			_text_left(Vector2(x, y + 78.0), "%s  reload" % Keys.label("reload"), 12, UiTheme.TEXT_FAINT)
 	draw_line(Vector2(x, y + 86.0), Vector2(x + iw, y + 86.0), Color(1.0, 1.0, 1.0, 0.08), 1.0)
 	# Gadget slots
 	var order: Array[String] = Gadgets.GADGET_ORDER

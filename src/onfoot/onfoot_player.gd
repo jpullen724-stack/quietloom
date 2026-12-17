@@ -90,6 +90,9 @@ var _u_was_down: bool = false
 var aim_override_active: bool = false
 var aim_override_world: Vector2 = Vector2.ZERO
 
+# --- safe-zone weapons stowed state (friendly stations / safe hubs, see CombatRules) ---
+var _stowed_toast_time: float = -999.0
+
 # Weapon reload.
 var reload_left: float = 0.0
 var reload_total: float = 0.0
@@ -188,6 +191,7 @@ func on_stand(ch: Character) -> void:
 	_hack_blocked = false
 	_interact_latch = Input.is_action_pressed("interact")
 	cancel_reload()
+	_stowed_toast_time = -999.0
 	_interaction = {}
 	prompt = ""
 	prompt_alt = ""
@@ -205,6 +209,7 @@ func on_seat() -> void:
 	_hack_blocked = false
 	_interact_latch = false
 	cancel_reload()
+	_stowed_toast_time = -999.0
 	_interaction = {}
 	prompt = ""
 	prompt_alt = ""
@@ -249,6 +254,7 @@ func reset_loadout() -> void:
 	build_mode = false
 	build_cursor_override_active = false
 	_u_was_down = false
+	_stowed_toast_time = -999.0
 	_surface_drops.clear()
 	for k: String in hazard_meters.keys():
 		hazard_meters[k] = 100.0
@@ -373,6 +379,69 @@ func is_surface_outside() -> bool:
 ## True while the player is on a zero-g spacewalk outside their own vessel.
 func is_eva_outside() -> bool:
 	return eva_active and _char_valid() and character.vessel == null
+
+## True while on-foot weapons are stowed because the character is inside a friendly station /
+## safe hub (see CombatRules). False on planet surfaces, EVA, hostile/neutral ships, derelicts
+## and the player's own ship interior.
+func weapons_stowed() -> bool:
+	if not _char_valid():
+		return false
+	return CombatRules.weapons_stowed_for_character(character)
+
+## HUD-facing weapon panel state. When `stowed` is true (inside a friendly station/safe hub)
+## the HUD shows the stowed/safe-zone labels instead of the loaded weapon and ammo count.
+func weapon_hud_state() -> Dictionary:
+	var wid := weapon_id()
+	var w: Dictionary = OnFootData.weapon(wid)
+	var uses_ammo: bool = not w.is_empty() and bool(w.get("ammo", true))
+	if weapons_stowed():
+		return {
+			"stowed": true,
+			"title": CombatRules.STOWED_TITLE,
+			"subtitle": CombatRules.STOWED_ZONE_LABEL,
+			"status": CombatRules.STOWED_STATUS,
+			"ammo_text": CombatRules.STOWED_AMMO_TEXT,
+			"weapon_id": wid,
+			"weapon_name": weapon_name(wid),
+			"uses_ammo": uses_ammo,
+			"reloading": false,
+			"hacking": false,
+		}
+	var idx: int = OnFootData.WEAPON_ORDER.find(wid)
+	if idx < 0:
+		idx = 0
+	return {
+		"stowed": false,
+		"title": weapon_name(wid).to_upper(),
+		"subtitle": "WEAPON %d / %d" % [idx + 1, OnFootData.WEAPON_ORDER.size()],
+		"status": "",
+		"ammo_text": ammo_text(),
+		"weapon_id": wid,
+		"weapon_name": weapon_name(wid),
+		"uses_ammo": uses_ammo,
+		"reloading": is_reloading(),
+		"reload_progress": reload_progress(),
+		"hacking": is_hacking(),
+		"hack_label": str(hack_state().get("label", "")).to_upper(),
+	}
+
+## Rate-limited toast + soft cue when the player tries to use stowed weapons in a safe zone.
+func _stowed_feedback() -> void:
+	if Game.time - _stowed_toast_time < CombatRules.STOWED_TOAST_INTERVAL:
+		return
+	_stowed_toast_time = Game.time
+	Ev.toast(CombatRules.STOWED_TOAST, "info")
+	Sfx.play("cancel", 0.28)
+
+## Stops an already-executing pause-and-aim shot sequence when the weapons are stowed so a queued
+## shot cannot spin on the blocked trigger. PauseAim lives outside this file; queued moves still
+## work while stowed.
+func _cancel_executing_pause_aim() -> void:
+	if player == null or not is_instance_valid(player):
+		return
+	var pa: PauseAim = player.pause_aim
+	if pa != null and is_instance_valid(pa) and pa.executing:
+		pa.cancel_all()
 
 ## World position of the airlock hatch's exterior face (valid during EVA).
 func eva_hatch_world_pos() -> Vector2:
@@ -2003,15 +2072,29 @@ func _handle_movement(delta: float) -> void:
 		character.move_local(Vector2.ZERO, 0.0, delta)
 
 func _handle_weapons(delta: float) -> void:
-	if reload_left > 0.0:
+	var stowed: bool = weapons_stowed()
+	if stowed:
+		# Entering a safe zone with a reload in progress cancels it (never finishes later for free).
+		if reload_left > 0.0:
+			cancel_reload()
+	elif reload_left > 0.0:
 		reload_left -= delta
 		if reload_left <= 0.0:
 			_finish_reload()
-	# Switch weapons with the binding slots 1..4.
+	# Switch weapons with the binding slots 1..4 (holstering only: switching never fires).
 	var n: int = mini(OnFootData.WEAPON_ORDER.size(), Keys.SLOT_ACTIONS.size())
 	for i in n:
 		if Input.is_action_just_pressed(str(Keys.SLOT_ACTIONS[i])):
 			select_weapon(str(OnFootData.WEAPON_ORDER[i]))
+	if stowed:
+		_handle_consumable_hotkeys()
+		if Input.is_action_just_pressed("aim"):
+			cycle_gadget(1)
+		var automatic: bool = character.weapon == "smg"
+		var trigger: bool = Input.is_action_pressed("fire") if automatic else Input.is_action_just_pressed("fire")
+		if trigger or Input.is_action_just_pressed("reload") or Input.is_action_just_pressed("melee") or Input.is_action_just_pressed("gadget"):
+			_stowed_feedback()
+		return
 	if Input.is_action_just_pressed("reload"):
 		start_reload()
 	if Input.is_action_just_pressed("melee"):
@@ -2048,6 +2131,10 @@ func fire_direction(dir_local: Vector2) -> Dictionary:
 		return {"fired": false}
 	if not _char_valid() or not character.alive:
 		return {"fired": false}
+	if weapons_stowed():
+		_stowed_feedback()
+		_cancel_executing_pause_aim()
+		return {"fired": false, "blocked": "stowed"}
 	if reload_left > 0.0:
 		return {"fired": false}
 	if not character.can_act():
@@ -2083,6 +2170,8 @@ func select_weapon(id: String) -> bool:
 ## Starts a 1.2 s reload when the current weapon uses ammo and is not already full.
 func start_reload() -> bool:
 	if not _char_valid() or not character.alive:
+		return false
+	if weapons_stowed():
 		return false
 	if reload_left > 0.0:
 		return false
@@ -2122,6 +2211,9 @@ func _finish_reload() -> void:
 func melee() -> Character:
 	if not _char_valid() or not character.alive:
 		return null
+	if weapons_stowed():
+		_stowed_feedback()
+		return null
 	var tgt := character.melee_attack()
 	var mult := Crafting.melee_power_mult(_inventory())
 	if tgt != null and is_instance_valid(tgt) and mult > 1.0 and tgt.alive and tgt.can_act():
@@ -2151,6 +2243,9 @@ func cycle_gadget(step: int = 1) -> String:
 
 func use_gadget() -> bool:
 	if not _char_valid() or not character.alive or not character.can_act():
+		return false
+	if weapons_stowed():
+		_stowed_feedback()
 		return false
 	var kind: String = selected_gadget
 	var count: int = int(gadgets.get(kind, 0))
