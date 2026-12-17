@@ -87,10 +87,17 @@ func _active_waypoints() -> WaypointSystem:
 
 func _process(delta: float) -> void:
 	_t += delta
-	_redraw_t -= delta
-	if _redraw_t <= 0.0:
-		_redraw_t = 1.0 / 24.0
+	# Redraw at full frame rate so world-projected waypoint markers track camera motion smoothly;
+	# only throttle under sustained adaptive perf load (tier >= 2).
+	var tier: int = Settings.get_perf_tier() if Settings.has_method("get_perf_tier") else 0
+	if tier < 2:
+		_redraw_t = 0.0
 		queue_redraw()
+	else:
+		_redraw_t -= delta
+		if _redraw_t <= 0.0:
+			_redraw_t = 1.0 / 24.0
+			queue_redraw()
 	var modal_open := false
 	var tut := _active_tutorial()
 	if tut != null:

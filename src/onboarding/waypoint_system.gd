@@ -198,13 +198,13 @@ func _finish_resolve(out: Dictionary, pl: Variant) -> Dictionary:
 	if pl != null and is_instance_valid(pl):
 		var cv: Variant = pl.get("character")
 		var state_v: Variant = pl.get("state")
-		var on_foot: bool = cv is Character and is_instance_valid(cv) and state_v is int and int(state_v) == 3
+		var on_foot: bool = is_instance_valid(cv) and cv is Character and state_v is int and int(state_v) == 3
 		if on_foot:
 			from = (cv as Character).world_pos()
 			have_from = true
 		else:
 			var pvv: Variant = pl.get("vessel")
-			if pvv is Vessel and is_instance_valid(pvv):
+			if is_instance_valid(pvv) and pvv is Vessel:
 				from = Targeting.center(pvv as Vessel)
 				have_from = true
 	if have_from:

@@ -30,6 +30,9 @@ var _last_center: Vector2 = Vector2(1e12, 1e12)
 var _last_view: Vector2 = Vector2.ZERO
 var _quality: float = 1.0
 var _lights: Array[PointLight2D] = []
+var _tri_pts: PackedVector2Array = PackedVector2Array()
+var _tri_cols: PackedColorArray = PackedColorArray()
+var _tri_idx: PackedInt32Array = PackedInt32Array()
 
 func setup(p_planet: Planet) -> void:
 	planet = p_planet
@@ -401,17 +404,87 @@ func harvest(at: Vector2 = Vector2.INF) -> Dictionary:
 
 # --- drawing --------------------------------------------------------------------------------
 
+func _add_disc(center: Vector2, r: float, col: Color, y_scale: float = 1.0) -> void:
+	if r <= 0.1:
+		return
+	var v0 := _tri_pts.size()
+	_tri_pts.append(center)
+	_tri_cols.append(col)
+	var ry := r * y_scale
+	_tri_pts.append(Vector2(center.x + r, center.y))
+	_tri_pts.append(Vector2(center.x + r * 0.7071, center.y + ry * 0.7071))
+	_tri_pts.append(Vector2(center.x, center.y + ry))
+	_tri_pts.append(Vector2(center.x - r * 0.7071, center.y + ry * 0.7071))
+	_tri_pts.append(Vector2(center.x - r, center.y))
+	_tri_pts.append(Vector2(center.x - r * 0.7071, center.y - ry * 0.7071))
+	_tri_pts.append(Vector2(center.x, center.y - ry))
+	_tri_pts.append(Vector2(center.x + r * 0.7071, center.y - ry * 0.7071))
+	for _k in 8:
+		_tri_cols.append(col)
+	for i in 8:
+		var a := v0 + 1 + i
+		var b := v0 + 1 + ((i + 1) & 7)
+		_tri_idx.append(v0)
+		_tri_idx.append(a)
+		_tri_idx.append(b)
+
+func _add_seg(a: Vector2, b: Vector2, col: Color, width: float) -> void:
+	var d := b - a
+	var len_sq := d.length_squared()
+	if len_sq < 1e-6:
+		return
+	var inv_l := (width * 0.5) / sqrt(len_sq)
+	var nx := -d.y * inv_l
+	var ny := d.x * inv_l
+	var v0 := _tri_pts.size()
+	_tri_pts.append(Vector2(a.x - nx, a.y - ny))
+	_tri_pts.append(Vector2(b.x - nx, b.y - ny))
+	_tri_pts.append(Vector2(b.x + nx, b.y + ny))
+	_tri_pts.append(Vector2(a.x + nx, a.y + ny))
+	_tri_cols.append(col)
+	_tri_cols.append(col)
+	_tri_cols.append(col)
+	_tri_cols.append(col)
+	_tri_idx.append(v0)
+	_tri_idx.append(v0 + 1)
+	_tri_idx.append(v0 + 2)
+	_tri_idx.append(v0)
+	_tri_idx.append(v0 + 2)
+	_tri_idx.append(v0 + 3)
+
+func _add_polyline(pts: PackedVector2Array, col: Color, width: float) -> void:
+	for i in range(pts.size() - 1):
+		_add_seg(pts[i], pts[i + 1], col, width)
+
+func _add_quad(a: Vector2, b: Vector2, c: Vector2, d: Vector2, col: Color) -> void:
+	var v0 := _tri_pts.size()
+	_tri_pts.append(a)
+	_tri_pts.append(b)
+	_tri_pts.append(c)
+	_tri_pts.append(d)
+	_tri_cols.append(col)
+	_tri_cols.append(col)
+	_tri_cols.append(col)
+	_tri_cols.append(col)
+	_tri_idx.append(v0)
+	_tri_idx.append(v0 + 1)
+	_tri_idx.append(v0 + 2)
+	_tri_idx.append(v0)
+	_tri_idx.append(v0 + 2)
+	_tri_idx.append(v0 + 3)
+
 func _draw() -> void:
 	if planet == null:
 		return
+	_tri_pts.clear()
+	_tri_cols.clear()
+	_tri_idx.clear()
 	var off := planet.center
 	var has_cull := _last_view.x > 0.0 and _last_center.x < 1e11
 	var min_x := _last_center.x - _last_view.x * 0.5 - 48.0
 	var max_x := _last_center.x + _last_view.x * 0.5 + 48.0
 	var min_y := _last_center.y - _last_view.y * 0.5 - 48.0
 	var max_y := _last_center.y + _last_view.y * 0.5 + 48.0
-	var visible_plants: Array[Dictionary] = []
-	# Pass 1: batch all ground shadows together (zero transform changes).
 	for p_v: Variant in _active:
 		var p: Dictionary = p_v
 		if bool(p["harvested"]):
@@ -419,25 +492,10 @@ func _draw() -> void:
 		var pos: Vector2 = p["pos"]
 		if has_cull and (pos.x < min_x or pos.x > max_x or pos.y < min_y or pos.y > max_y):
 			continue
-		visible_plants.append(p)
-		var lpos := pos - off
-		var s := float(p["size"])
-		var sx := lpos.x
-		var sy := lpos.y + s * 0.18
-		var sr := s * 0.42
-		draw_colored_polygon(PackedVector2Array([
-			Vector2(sx + sr, sy),
-			Vector2(sx + sr * 0.7071, sy + sr * 0.2970),
-			Vector2(sx, sy + sr * 0.42),
-			Vector2(sx - sr * 0.7071, sy + sr * 0.2970),
-			Vector2(sx - sr, sy),
-			Vector2(sx - sr * 0.7071, sy - sr * 0.2970),
-			Vector2(sx, sy - sr * 0.42),
-			Vector2(sx + sr * 0.7071, sy - sr * 0.2970),
-		]), _SHADOW_COL)
-	# Pass 2: draw plant bodies.
-	for p2: Dictionary in visible_plants:
-		_draw_plant(p2, (p2["pos"] as Vector2) - off)
+		_draw_plant(p, pos - off)
+	if not _tri_idx.is_empty():
+		RenderingServer.canvas_item_add_triangle_array(
+			get_canvas_item(), _tri_idx, _tri_pts, _tri_cols)
 
 func _draw_plant(p: Dictionary, pos: Vector2) -> void:
 	var s := float(p["size"])
@@ -445,46 +503,47 @@ func _draw_plant(p: Dictionary, pos: Vector2) -> void:
 	var acc: Color = p["accent"]
 	var shape := str(p["shape"])
 	var sway := sin(_sway_time * 1.7 + float(p["phase"])) * s * 0.11
+	_add_disc(pos + Vector2(0.0, s * 0.18), s * 0.42, _SHADOW_COL, 0.42)
 	match shape:
 		"fern":
 			var tip := pos + Vector2(sway, -s * 0.95)
-			draw_line(pos, tip, col.darkened(0.2), 1.5)
+			_add_seg(pos, tip, col.darkened(0.2), 1.5)
 			for i in 4:
 				var t := float(i + 1) / 5.0
 				var pt := pos.lerp(tip, t)
 				var ll := s * 0.44 * (1.0 - t * 0.5)
-				draw_line(pt, pt + Vector2(-ll, -ll * 0.32), col.lightened(0.1), 1.5)
-				draw_line(pt, pt + Vector2(ll, -ll * 0.32), acc, 1.5)
-			draw_circle(tip, 1.8, acc)
+				_add_seg(pt, pt + Vector2(-ll, -ll * 0.32), col.lightened(0.1), 1.5)
+				_add_seg(pt, pt + Vector2(ll, -ll * 0.32), acc, 1.5)
+			_add_disc(tip, 1.8, acc)
 		"bloom":
 			var top := pos + Vector2(sway, -s * 0.78)
-			draw_line(pos, top, col.darkened(0.25), 1.6)
-			draw_line(pos.lerp(top, 0.4), pos.lerp(top, 0.4) + Vector2(s * 0.3, -s * 0.12), col, 1.6)
+			_add_seg(pos, top, col.darkened(0.25), 1.6)
+			_add_seg(pos.lerp(top, 0.4), pos.lerp(top, 0.4) + Vector2(s * 0.3, -s * 0.12), col, 1.6)
 			for i in 5:
 				var ang := float(i) * TAU / 5.0 + float(p["rot"]) + sway * 0.05
-				draw_circle(top + Vector2(cos(ang), sin(ang)).rotated(0.0) * s * 0.24, s * 0.2, col)
-			draw_circle(top, s * 0.15, acc)
+				_add_disc(top + Vector2(cos(ang), sin(ang)) * s * 0.24, s * 0.2, col)
+			_add_disc(top, s * 0.15, acc)
 		"cap":
 			var stem_top := pos + Vector2(sway * 0.7, -s * 0.55)
-			draw_line(pos, stem_top, Color(0.86, 0.82, 0.74), maxf(1.8, s * 0.17))
-			draw_circle(stem_top, s * 0.46, col)
-			draw_circle(stem_top + Vector2(-s * 0.16, -s * 0.14), s * 0.12, acc)
-			draw_circle(stem_top + Vector2(s * 0.18, -s * 0.05), s * 0.09, acc)
-			draw_circle(stem_top + Vector2(0.0, s * 0.16), s * 0.07, acc)
-			draw_line(stem_top + Vector2(-s * 0.42, s * 0.1), stem_top + Vector2(s * 0.42, s * 0.1), col.darkened(0.4), 1.4)
+			_add_seg(pos, stem_top, Color(0.86, 0.82, 0.74), maxf(1.8, s * 0.17))
+			_add_disc(stem_top, s * 0.46, col)
+			_add_disc(stem_top + Vector2(-s * 0.16, -s * 0.14), s * 0.12, acc)
+			_add_disc(stem_top + Vector2(s * 0.18, -s * 0.05), s * 0.09, acc)
+			_add_disc(stem_top + Vector2(0.0, s * 0.16), s * 0.07, acc)
+			_add_seg(stem_top + Vector2(-s * 0.42, s * 0.1), stem_top + Vector2(s * 0.42, s * 0.1), col.darkened(0.4), 1.4)
 		"grass":
 			for i in 5:
 				var fx := float(i - 2)
 				var bx := pos.x + fx * s * 0.13
 				var tip := Vector2(bx + fx * s * 0.11 + sway * 0.8, pos.y - s * (0.66 + 0.09 * float((i * 7) % 3)))
-				draw_line(Vector2(bx, pos.y), tip, col.lerp(acc, float(i % 3) * 0.16), 1.6)
+				_add_seg(Vector2(bx, pos.y), tip, col.lerp(acc, float(i % 3) * 0.16), 1.6)
 		"bulb":
 			var btop := pos + Vector2(sway, -s * 0.7)
-			draw_line(pos, btop, col.darkened(0.2), 1.7)
-			draw_circle(btop, s * 0.32, col)
-			draw_circle(btop + Vector2(-s * 0.1, -s * 0.1), s * 0.12, acc)
-			draw_line(pos, pos + Vector2(-s * 0.3, -s * 0.16), col.darkened(0.05), 1.5)
-			draw_line(pos, pos + Vector2(s * 0.3, -s * 0.2), col.darkened(0.05), 1.5)
+			_add_seg(pos, btop, col.darkened(0.2), 1.7)
+			_add_disc(btop, s * 0.32, col)
+			_add_disc(btop + Vector2(-s * 0.1, -s * 0.1), s * 0.12, acc)
+			_add_seg(pos, pos + Vector2(-s * 0.3, -s * 0.16), col.darkened(0.05), 1.5)
+			_add_seg(pos, pos + Vector2(s * 0.3, -s * 0.2), col.darkened(0.05), 1.5)
 		"liana":
 			var pts := PackedVector2Array([
 				pos,
@@ -492,56 +551,56 @@ func _draw_plant(p: Dictionary, pos: Vector2) -> void:
 				pos + Vector2(sway * 0.6 + s * 0.12, -s * 0.72),
 				pos + Vector2(sway + s * 0.04, -s * 1.08),
 			])
-			draw_polyline(pts, col.darkened(0.15), 2.0)
+			_add_polyline(pts, col.darkened(0.15), 2.0)
 			for i in 4:
 				var q := pts[1 + (i % 3)] if i < 3 else pts[3]
 				var dir := -1.0 if i % 2 == 0 else 1.0
-				draw_circle(q + Vector2(dir * s * 0.2, -s * 0.04), s * 0.13, acc if i % 2 == 0 else col.lightened(0.15))
+				_add_disc(q + Vector2(dir * s * 0.2, -s * 0.04), s * 0.13, acc if i % 2 == 0 else col.lightened(0.15))
 		"bracket":
-			draw_line(pos, pos + Vector2(sway * 0.25, -s * 1.05), col.darkened(0.35), maxf(2.0, s * 0.2))
+			_add_seg(pos, pos + Vector2(sway * 0.25, -s * 1.05), col.darkened(0.35), maxf(2.0, s * 0.2))
 			for i in 3:
 				var cy := pos.y - s * (0.28 + float(i) * 0.26)
 				var cxp := pos.x + sway * (0.15 + float(i) * 0.12)
-				draw_circle(Vector2(cxp, cy), s * (0.38 - float(i) * 0.06), col.lerp(acc, float(i) * 0.22))
+				_add_disc(Vector2(cxp, cy), s * (0.38 - float(i) * 0.06), col.lerp(acc, float(i) * 0.22))
 		"pitcher":
 			var ptop := pos + Vector2(sway, -s * 0.62)
-			draw_line(pos, ptop, col.darkened(0.25), 1.8)
-			draw_circle(ptop + Vector2(s * 0.08, s * 0.2), s * 0.32, col)
-			draw_circle(ptop + Vector2(s * 0.08, -s * 0.18), s * 0.18, acc)
-			draw_line(ptop + Vector2(s * 0.1, -s * 0.2), ptop + Vector2(s * 0.34, -s * 0.46), col.darkened(0.1), 1.8)
+			_add_seg(pos, ptop, col.darkened(0.25), 1.8)
+			_add_disc(ptop + Vector2(s * 0.08, s * 0.2), s * 0.32, col)
+			_add_disc(ptop + Vector2(s * 0.08, -s * 0.18), s * 0.18, acc)
+			_add_seg(ptop + Vector2(s * 0.1, -s * 0.2), ptop + Vector2(s * 0.34, -s * 0.46), col.darkened(0.1), 1.8)
 		"cactus":
 			var top := pos + Vector2(sway * 0.4, -s * 0.9)
-			draw_line(pos + Vector2(0.0, -s * 0.12), top, col, maxf(4.0, s * 0.42))
-			draw_circle(top, maxf(2.0, s * 0.21), col)
-			draw_circle(pos + Vector2(0.0, -s * 0.12), maxf(2.0, s * 0.21), col)
-			draw_line(pos + Vector2(0.0, -s * 0.42), pos + Vector2(-s * 0.4, -s * 0.42), col.darkened(0.08), maxf(3.0, s * 0.2))
-			draw_line(pos + Vector2(-s * 0.4, -s * 0.42), pos + Vector2(-s * 0.4, -s * 0.68), col.darkened(0.08), maxf(3.0, s * 0.2))
-			draw_line(pos + Vector2(0.0, -s * 0.55), pos + Vector2(s * 0.36, -s * 0.55), col.darkened(0.08), maxf(3.0, s * 0.2))
-			draw_line(pos + Vector2(s * 0.36, -s * 0.55), pos + Vector2(s * 0.36, -s * 0.8), col.darkened(0.08), maxf(3.0, s * 0.2))
-			draw_circle(top + Vector2(sway * 0.15, -s * 0.14), s * 0.15, acc)
+			_add_seg(pos + Vector2(0.0, -s * 0.12), top, col, maxf(4.0, s * 0.42))
+			_add_disc(top, maxf(2.0, s * 0.21), col)
+			_add_disc(pos + Vector2(0.0, -s * 0.12), maxf(2.0, s * 0.21), col)
+			_add_seg(pos + Vector2(0.0, -s * 0.42), pos + Vector2(-s * 0.4, -s * 0.42), col.darkened(0.08), maxf(3.0, s * 0.2))
+			_add_seg(pos + Vector2(-s * 0.4, -s * 0.42), pos + Vector2(-s * 0.4, -s * 0.68), col.darkened(0.08), maxf(3.0, s * 0.2))
+			_add_seg(pos + Vector2(0.0, -s * 0.55), pos + Vector2(s * 0.36, -s * 0.55), col.darkened(0.08), maxf(3.0, s * 0.2))
+			_add_seg(pos + Vector2(s * 0.36, -s * 0.55), pos + Vector2(s * 0.36, -s * 0.8), col.darkened(0.08), maxf(3.0, s * 0.2))
+			_add_disc(top + Vector2(sway * 0.15, -s * 0.14), s * 0.15, acc)
 			for i in 4:
-				draw_circle(pos + Vector2(-s * 0.16 + float(i) * s * 0.1, -s * (0.25 + 0.16 * float(i % 2))), 1.0, acc.lightened(0.3))
+				_add_disc(pos + Vector2(-s * 0.16 + float(i) * s * 0.1, -s * (0.25 + 0.16 * float(i % 2))), 1.0, acc.lightened(0.3))
 		"berry":
-			draw_circle(pos + Vector2(-s * 0.22, -s * 0.26), s * 0.32, col)
-			draw_circle(pos + Vector2(s * 0.2, -s * 0.22), s * 0.3, col.darkened(0.08))
-			draw_circle(pos + Vector2(0.0, -s * 0.46), s * 0.32, col.lightened(0.06))
+			_add_disc(pos + Vector2(-s * 0.22, -s * 0.26), s * 0.32, col)
+			_add_disc(pos + Vector2(s * 0.2, -s * 0.22), s * 0.3, col.darkened(0.08))
+			_add_disc(pos + Vector2(0.0, -s * 0.46), s * 0.32, col.lightened(0.06))
 			for i in 4:
 				var bx2 := pos.x + (float(i) - 1.5) * s * 0.17 + sway * 0.3
 				var by2 := pos.y - s * (0.3 + 0.14 * float((i * 5) % 3))
-				draw_circle(Vector2(bx2, by2), s * 0.09, acc)
+				_add_disc(Vector2(bx2, by2), s * 0.09, acc)
 		"puff":
 			var ptop2 := pos + Vector2(sway * 0.6, -s * 0.45)
-			draw_line(pos, ptop2, Color(0.8, 0.78, 0.72), 1.6)
-			draw_circle(ptop2, s * 0.42, col)
-			draw_circle(ptop2 + Vector2(-s * 0.14, -s * 0.12), s * 0.1, acc)
-			draw_circle(ptop2 + Vector2(s * 0.16, s * 0.06), s * 0.08, acc)
+			_add_seg(pos, ptop2, Color(0.8, 0.78, 0.72), 1.6)
+			_add_disc(ptop2, s * 0.42, col)
+			_add_disc(ptop2 + Vector2(-s * 0.14, -s * 0.12), s * 0.1, acc)
+			_add_disc(ptop2 + Vector2(s * 0.16, s * 0.06), s * 0.08, acc)
 		"thorn":
-			draw_line(pos, pos + Vector2(sway * 0.4, -s * 0.8), col, 2.4)
+			_add_seg(pos, pos + Vector2(sway * 0.4, -s * 0.8), col, 2.4)
 			for i in 5:
 				var t2 := float(i + 1) / 6.0
 				var q2 := pos.lerp(pos + Vector2(sway * 0.4, -s * 0.8), t2)
 				var sd := 1.0 if i % 2 == 0 else -1.0
-				draw_line(q2, q2 + Vector2(sd * s * 0.3, -s * 0.14), acc, 1.6)
+				_add_seg(q2, q2 + Vector2(sd * s * 0.3, -s * 0.14), acc, 1.6)
 		"crystal":
 			for i in 3:
 				var offx := (float(i) - 1.0) * s * 0.3
@@ -550,20 +609,19 @@ func _draw_plant(p: Dictionary, pos: Vector2) -> void:
 				var tipy := pos.y - hh
 				var w := s * 0.17
 				var basep := pos + Vector2(offx, -s * 0.05)
-				var pts2 := PackedVector2Array([basep + Vector2(-w, 0.0), basep + Vector2(w, 0.0), Vector2(tipx, tipy), Vector2(tipx + w * 0.3, tipy + hh * 0.35)])
-				draw_colored_polygon(PackedVector2Array([basep + Vector2(-w, 0.0), basep + Vector2(w, 0.0), Vector2(tipx + w * 0.3, tipy + hh * 0.35), Vector2(tipx, tipy)]), col.darkened(0.1))
-				draw_colored_polygon(PackedVector2Array([basep + Vector2(0.0, 0.0), basep + Vector2(w, 0.0), Vector2(tipx + w * 0.3, tipy + hh * 0.35), Vector2(tipx, tipy)]), col.lightened(0.2))
-				draw_line(Vector2(tipx, tipy), Vector2(tipx, tipy) + Vector2(0.0, s * 0.16), acc, 1.6)
+				_add_quad(basep + Vector2(-w, 0.0), basep + Vector2(w, 0.0), Vector2(tipx + w * 0.3, tipy + hh * 0.35), Vector2(tipx, tipy), col.darkened(0.1))
+				_add_quad(basep, basep + Vector2(w, 0.0), Vector2(tipx + w * 0.3, tipy + hh * 0.35), Vector2(tipx, tipy), col.lightened(0.2))
+				_add_seg(Vector2(tipx, tipy), Vector2(tipx, tipy + s * 0.16), acc, 1.6)
 		"kelp":
 			var pts3 := PackedVector2Array()
 			for i in 6:
 				var t3 := float(i) / 5.0
 				pts3.append(pos + Vector2(sin(_sway_time * 1.4 + float(p["phase"]) + t3 * 2.4) * s * 0.28 * t3 + sway * t3, -s * 1.15 * t3))
-			draw_polyline(pts3, col, 2.2)
+			_add_polyline(pts3, col, 2.2)
 			for i in 3:
 				var q3 := pts3[1 + i]
-				draw_circle(q3 + Vector2(s * 0.2, 0.0), s * 0.13, acc)
-				draw_circle(q3 + Vector2(-s * 0.2, s * 0.05), s * 0.11, col.lightened(0.14))
+				_add_disc(q3 + Vector2(s * 0.2, 0.0), s * 0.13, acc)
+				_add_disc(q3 + Vector2(-s * 0.2, s * 0.05), s * 0.11, col.lightened(0.14))
 		"vine":
 			var pts4 := PackedVector2Array([
 				pos + Vector2(-s * 0.4, 0.5 * s * 0.2),
@@ -571,14 +629,14 @@ func _draw_plant(p: Dictionary, pos: Vector2) -> void:
 				pos + Vector2(s * 0.22, s * 0.06),
 				pos + Vector2(s * 0.42, -s * 0.2),
 			])
-			draw_polyline(pts4, col, 2.2)
+			_add_polyline(pts4, col, 2.2)
 			for i in 3:
-				draw_circle(pts4[i + 1], s * 0.1, acc)
-				draw_line(pts4[i + 1], pts4[i + 1] + Vector2(0.0, -s * 0.16), acc.lightened(0.2), 1.4)
+				_add_disc(pts4[i + 1], s * 0.1, acc)
+				_add_seg(pts4[i + 1], pts4[i + 1] + Vector2(0.0, -s * 0.16), acc.lightened(0.2), 1.4)
 		_:
-			draw_circle(pos + Vector2(sway, -s * 0.4), s * 0.38, col)
-			draw_circle(pos + Vector2(sway - s * 0.1, -s * 0.5), s * 0.12, acc)
+			_add_disc(pos + Vector2(sway, -s * 0.4), s * 0.38, col)
+			_add_disc(pos + Vector2(sway - s * 0.1, -s * 0.5), s * 0.12, acc)
 	if bool(p["light"]):
 		var glow_pos := pos + Vector2(0.0, -s * 0.5)
-		draw_circle(glow_pos, s * 1.05, Color(acc.r, acc.g, acc.b, 0.08))
-		draw_circle(glow_pos, s * 0.62, Color(acc.r, acc.g, acc.b, 0.14))
+		_add_disc(glow_pos, s * 1.05, Color(acc.r, acc.g, acc.b, 0.08))
+		_add_disc(glow_pos, s * 0.62, Color(acc.r, acc.g, acc.b, 0.14))

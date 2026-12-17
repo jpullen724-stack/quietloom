@@ -350,38 +350,68 @@ func _paint_kind(c: Node2D, d: Dictionary, amount: float, vp: Vector2) -> void:
 	match kind:
 		"rain":
 			var slant_len := speed * 0.05
+			var lpts := PackedVector2Array()
+			lpts.resize(count * 2)
 			for i in count:
 				var b := i * 4
 				var pos := Vector2(_part[b] * vp.x, _part[b + 1] * vp.y)
 				var ln := slant_len * float(_part[b + 3])
-				c.draw_line(pos, pos + dir * ln, Color(col.r, col.g, col.b, 0.68 * k), 1.4 + float(_part[b + 3]) * 0.6)
+				lpts[i * 2] = pos
+				lpts[i * 2 + 1] = pos + dir * ln
+			if not lpts.is_empty():
+				c.draw_multiline(lpts, Color(col.r, col.g, col.b, 0.68 * k), 1.8)
 		"acid":
 			var slant_len2 := speed * 0.04
+			var lpts2 := PackedVector2Array()
+			lpts2.resize(count * 2)
 			for i in count:
 				var b := i * 4
 				var pos := Vector2(_part[b] * vp.x, _part[b + 1] * vp.y)
 				var ln := slant_len2 * float(_part[b + 3])
-				c.draw_line(pos, pos + dir * ln, Color(col.r, col.g, col.b, 0.62 * k), 1.6)
-				c.draw_circle(pos + dir * ln, 1.2, Color(0.92, 1.0, 0.65, 0.55 * k))
+				lpts2[i * 2] = pos
+				lpts2[i * 2 + 1] = pos + dir * ln
+			if not lpts2.is_empty():
+				c.draw_multiline(lpts2, Color(col.r, col.g, col.b, 0.62 * k), 1.6)
+			var drop_col := Color(0.92, 1.0, 0.65, 0.55 * k)
+			for i in count:
+				c.draw_circle(lpts2[i * 2 + 1], 1.2, drop_col)
 		"sand":
+			var lpts3 := PackedVector2Array()
+			lpts3.resize(count * 2)
 			for i in count:
 				var b := i * 4
 				var pos := Vector2(_part[b] * vp.x, _part[b + 1] * vp.y)
 				var ln := speed * 0.05 * float(_part[b + 3])
-				c.draw_line(pos, pos + dir * ln, Color(col.r, col.g, col.b, 0.48 * k), 1.4 + float(_part[b + 3]))
-				if i & 7 == 0:
-					c.draw_circle(pos + Vector2(0.0, sin(_anim_time + i) * 14.0), 9.0 + float(_part[b + 3]) * 5.0, Color(col.r, col.g * 0.85, col.b * 0.7, 0.08 * k))
+				lpts3[i * 2] = pos
+				lpts3[i * 2 + 1] = pos + dir * ln
+			if not lpts3.is_empty():
+				c.draw_multiline(lpts3, Color(col.r, col.g, col.b, 0.48 * k), 2.0)
+			var puff_col := Color(col.r, col.g * 0.85, col.b * 0.7, 0.08 * k)
+			for i in range(0, count, 8):
+				var b := i * 4
+				var pos := Vector2(_part[b] * vp.x, _part[b + 1] * vp.y)
+				c.draw_circle(pos + Vector2(0.0, sin(_anim_time + i) * 14.0), 9.0 + float(_part[b + 3]) * 5.0, puff_col)
 		"snow":
-			var snow_col := Color(0.74, 0.86, 1.0)
+			var snow_col := Color(0.74, 0.86, 1.0, 0.62 * k)
+			var lpts4 := PackedVector2Array()
+			lpts4.resize(count * 2)
 			for i in count:
 				var b := i * 4
 				var pos := Vector2(_part[b] * vp.x, _part[b + 1] * vp.y)
-				var r := 1.4 + float(_part[b + 3]) * 2.0
 				var ln := 6.0 + float(_part[b + 3]) * 14.0
-				c.draw_line(pos - dir * ln, pos, Color(snow_col.r, snow_col.g, snow_col.b, 0.62 * k), 1.4)
-				c.draw_circle(pos, r, Color(0.97, 0.99, 1.0, 0.88 * k))
+				lpts4[i * 2] = pos - dir * ln
+				lpts4[i * 2 + 1] = pos
+			if not lpts4.is_empty():
+				c.draw_multiline(lpts4, snow_col, 1.4)
+			var flake_col := Color(0.97, 0.99, 1.0, 0.88 * k)
+			var halo_col := Color(col.r, col.g, col.b, 0.13 * k)
+			for i in count:
+				var b := i * 4
+				var pos := lpts4[i * 2 + 1]
+				var r := 1.4 + float(_part[b + 3]) * 2.0
+				c.draw_circle(pos, r, flake_col)
 				if i & 9 == 0:
-					c.draw_circle(pos, r * 2.8, Color(col.r, col.g, col.b, 0.13 * k))
+					c.draw_circle(pos, r * 2.8, halo_col)
 		"ash":
 			for i in count:
 				var b := i * 4

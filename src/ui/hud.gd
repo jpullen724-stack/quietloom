@@ -207,10 +207,18 @@ func _process(delta: float) -> void:
 	_update_os_cursor(v)
 	if _trail != null and is_instance_valid(_trail):
 		_trail.visible = _feature("signal_trail")
-	_redraw_t -= delta
-	if _redraw_t <= 0.0:
-		_redraw_t = REDRAW_INTERVAL
+	# Redraw at full frame rate under normal load so the custom aim cursor, target brackets,
+	# and floating world tags stay silky-smooth at high refresh rates; only throttle under
+	# sustained adaptive perf load (tier >= 2).
+	var tier: int = Settings.get_perf_tier() if Settings.has_method("get_perf_tier") else 0
+	if tier < 2:
+		_redraw_t = 0.0
 		queue_redraw()
+	else:
+		_redraw_t -= delta
+		if _redraw_t <= 0.0:
+			_redraw_t = REDRAW_INTERVAL
+			queue_redraw()
 
 func _update_os_cursor(v: Vessel) -> void:
 	if DisplayServer.get_name() == "headless":
