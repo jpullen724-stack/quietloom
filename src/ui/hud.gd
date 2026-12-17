@@ -35,6 +35,7 @@ const OF_GADGET_SIZE := 44.0
 const PROMPT_FONT := 19
 const DETECT_R := 22.0
 const OF_HINT_W := 340.0
+const DOCK_BANNER_TIME := 4.2
 
 const TEAM_COLORS: Dictionary = {
 	C.TEAM_PLAYER: Color(0.24, 0.86, 0.80, 1.0),
@@ -68,6 +69,8 @@ var _target_state: Targeting.TargetState = null
 var _trail: SignalTrail = null
 var _redraw_t: float = 0.0
 const REDRAW_INTERVAL := 1.0 / 30.0   # immediate-mode HUD redraws at 30 Hz, not every render frame
+var _dock_banner_name: String = ""
+var _dock_banner_t: float = 0.0
 
 # On-foot detection indicator (fed by Ev "detection" {character, level, state[, by]}).
 var detection_level: float = 0.0
@@ -89,6 +92,8 @@ func _ready() -> void:
 	_ensure_styles()
 	Ev.on(EV_TOAST, _on_toast)
 	Ev.on("detection", _on_detection)
+	Ev.on("docked", _on_docked_banner)
+	Ev.on("undocked", _on_undocked_banner)
 	if _target_state == null:
 		_target_state = Targeting.TargetState.new()
 		_target_state.name = "TargetState"
@@ -131,6 +136,8 @@ func current_target() -> Vessel:
 func _exit_tree() -> void:
 	Ev.off(EV_TOAST, _on_toast)
 	Ev.off("detection", _on_detection)
+	Ev.off("docked", _on_docked_banner)
+	Ev.off("undocked", _on_undocked_banner)
 	if _cursor_hidden:
 		_cursor_hidden = false
 		if DisplayServer.get_name() != "headless":
@@ -154,6 +161,58 @@ func _ensure_styles() -> void:
 
 func _on_toast(data: Dictionary) -> void:
 	add_toast(str(data.get("text", "")), str(data.get("kind", "info")))
+
+## Docking banner: names the vessel/station the player just clamped onto for a few seconds.
+func _on_docked_banner(data: Dictionary) -> void:
+	var tv: Variant = data.get("target", null)
+	if tv == null or not is_instance_valid(tv) or not (tv is Vessel):
+		return
+	var t := tv as Vessel
+	var nm := str(t.get_meta("station_name", ""))
+	if nm == "" and t.design != null:
+		nm = t.design.name
+	if nm == "":
+		nm = "Vessel"
+	_dock_banner_name = nm
+	_dock_banner_t = DOCK_BANNER_TIME
+
+func _on_undocked_banner(_data: Dictionary) -> void:
+	_dock_banner_t = 0.0
+
+func _dock_partner_info() -> Dictionary:
+	var out := {"docked": false, "name": "", "station": false}
+	if Game.player == null or not is_instance_valid(Game.player):
+		return out
+	var pv: Variant = Game.player.get("vessel")
+	if pv == null or not is_instance_valid(pv) or not (pv is Vessel):
+		return out
+	var v := pv as Vessel
+	var bv: Variant = Game.player.get("boarding")
+	if bv != null and is_instance_valid(bv) and bv is Boarding and (bv as Boarding).is_docking():
+		return out
+	if not Boarding.is_docked(v):
+		return out
+	for lv: Vessel in Boarding.linked_vessels(v, false):
+		if lv == null or not is_instance_valid(lv):
+			continue
+		var nm := str(lv.get_meta("station_name", ""))
+		if nm == "" and lv.design != null:
+			nm = lv.design.name
+		if nm == "":
+			nm = "Vessel"
+		out["docked"] = true
+		out["name"] = nm
+		out["station"] = Inventory.is_station(lv)
+		return out
+	return out
+
+## Test/tooling snapshot of the docked HUD state: {docked, name, station, banner_visible, banner_name, banner_remaining}.
+func docked_status() -> Dictionary:
+	var info := _dock_partner_info()
+	info["banner_visible"] = _dock_banner_t > 0.0 and _dock_banner_name != ""
+	info["banner_name"] = _dock_banner_name
+	info["banner_remaining"] = _dock_banner_t
+	return info
 
 func add_toast(text: String, kind: String = "info") -> void:
 	if text.strip_edges() == "":
@@ -199,6 +258,10 @@ func _process(delta: float) -> void:
 		toasts[i].age += delta
 		if toasts[i].is_expired():
 			toasts.remove_at(i)
+	if _dock_banner_t > 0.0:
+		_dock_banner_t = maxf(0.0, _dock_banner_t - delta)
+		if _dock_banner_t <= 0.0 or not bool(_dock_partner_info().get("docked", false)):
+			_dock_banner_t = 0.0
 	if v != null:
 		speed = v.linear_velocity.length()
 	else:
@@ -382,6 +445,7 @@ func _draw() -> void:
 		_draw_economy()
 	_draw_paim_banner()
 	_draw_prompt()
+	_draw_docked_status()
 	_draw_hint()
 	_draw_toasts()
 	if on_foot:
@@ -1846,7 +1910,61 @@ func _draw_prompt() -> void:
 		draw_style_box(_prompt_alt_style, ar)
 		_prompt_row(aparts, ar.position.x + 12.0, top + 19.0, 13, 20, UiTheme.TEXT_DIM, true)
 
-## Splits a prompt like "Hold F: Undock   |   V: Walk ship" into key-cap segments.
+## Docked feedback: a persistent subtle top-centre status pill (names the docked station/vessel)
+## plus a brief arrival banner with the current key prompts. Drawn only while docked / just docked.
+func _draw_docked_status() -> void:
+	var info := _dock_partner_info()
+	if not bool(info.get("docked", false)):
+		return
+	var name_up := str(info.get("name", "")).to_upper()
+	if name_up == "":
+		name_up = _dock_banner_name.to_upper()
+	var cx: float = size.x * 0.5
+	var tc := UiTheme.TEAL
+	var dfont := UiTheme.display_font()
+	# Persistent subtle status chip at top centre (clear of the top-right objective card).
+	var chip_label := "DOCKED  ·  " + name_up
+	var chip_fs := 12
+	var chip_tw: float = dfont.get_string_size(chip_label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, chip_fs).x
+	var chip_w: float = chip_tw + 42.0
+	var chip := Rect2(cx - chip_w * 0.5, MARGIN, chip_w, 26.0)
+	draw_style_box(_prompt_alt_style, chip)
+	draw_rect(Rect2(chip.position.x + 1.0, chip.position.y + 4.0, 3.0, chip.size.y - 8.0), Color(tc.r, tc.g, tc.b, 0.95), true)
+	var glyph_c := Vector2(chip.position.x + 17.0, chip.position.y + 13.0)
+	draw_arc(glyph_c + Vector2(-2.0, 0.0), 3.4, 0.0, TAU, 14, tc, 1.4, true)
+	draw_arc(glyph_c + Vector2(2.0, 0.0), 3.4, 0.0, TAU, 14, UiTheme.AMBER, 1.4, true)
+	draw_string(dfont, Vector2(chip.position.x + 30.0, chip.position.y + 18.0), chip_label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, chip_fs, UiTheme.TEXT)
+	# Brief arrival banner directly under the chip.
+	if _dock_banner_t <= 0.0 or _dock_banner_name == "":
+		return
+	var age: float = DOCK_BANNER_TIME - _dock_banner_t
+	var alpha: float = clampf(age / 0.18, 0.0, 1.0) * clampf(_dock_banner_t / 0.6, 0.0, 1.0)
+	if alpha <= 0.01:
+		return
+	var bw: float = minf(460.0, size.x - 48.0)
+	var bh := 58.0
+	var slide: float = -8.0 * (1.0 - clampf(age / 0.22, 0.0, 1.0))
+	var br := Rect2(cx - bw * 0.5, MARGIN + 34.0 + slide, bw, bh)
+	draw_rect(br, Color(0.05, 0.06, 0.08, 0.93 * alpha), true)
+	draw_rect(br, Color(tc.r, tc.g, tc.b, 0.55 * alpha), false, 1.0)
+	draw_rect(Rect2(br.position.x + 4.0, br.position.y + 8.0, 4.0, bh - 16.0), Color(tc.r, tc.g, tc.b, 0.95 * alpha), true)
+	var title := "DOCKED  ·  " + name_up
+	var title_fs := 20
+	var max_title_w := bw - 36.0
+	while title_fs > 13 and dfont.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, title_fs).x > max_title_w:
+		title_fs -= 1
+	var title_col := Color(0.94, 1.0, 0.99, alpha)
+	draw_string(dfont, Vector2(br.position.x + 18.0, br.position.y + 26.0), title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, title_fs, title_col)
+	var hint := ""
+	if bool(info.get("station", false)):
+		hint = "%s: Station services   |   %s: Walk ship   |   Hold %s: Undock" % [Keys.label("interact"), Keys.label("melee"), Keys.label("undock")]
+	else:
+		hint = "%s: Board / leave   |   Hold %s: Undock" % [Keys.label("interact"), Keys.label("undock")]
+	var parts := _prompt_parts(hint)
+	var sw: float = _prompt_row(parts, 0.0, 0.0, 12, 18, UiTheme.TEXT_DIM, false)
+	_prompt_row(parts, cx - sw * 0.5, br.position.y + 48.0, 12, 18, Color(UiTheme.TEXT_DIM.r, UiTheme.TEXT_DIM.g, UiTheme.TEXT_DIM.b, alpha), true, alpha)
+
+## Splits a prompt like "Hold U: Undock   |   V: Walk ship" into key-cap segments.
 func _prompt_parts(text: String) -> Array:
 	var out: Array = []
 	for seg_v: String in text.split("|"):
@@ -1870,31 +1988,31 @@ func _prompt_parts(text: String) -> Array:
 ## Draws (or just measures, when do_draw is false) a row of key-cap prompt segments:
 ## inverse-video amber key caps in the display face followed by the action in caps.
 ## Returns the row width.
-func _prompt_row(parts: Array, x: float, base: float, fs: int, kfs: int, col: Color, do_draw: bool) -> float:
+func _prompt_row(parts: Array, x: float, base: float, fs: int, kfs: int, col: Color, do_draw: bool, alpha: float = 1.0) -> float:
 	var dfont := UiTheme.display_font()
 	var cx := x
 	for i in parts.size():
 		var p: Dictionary = parts[i]
 		if i > 0:
 			if do_draw:
-				draw_rect(Rect2(cx + 9.0, base - float(fs) * 0.42, 3.0, 3.0), Color(col.r, col.g, col.b, 0.45), true)
+				draw_rect(Rect2(cx + 9.0, base - float(fs) * 0.42, 3.0, 3.0), Color(col.r, col.g, col.b, 0.45 * col.a * alpha), true)
 			cx += 22.0
 		if bool(p.get("hold", false)):
 			var hw: float = _font.get_string_size("HOLD", HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs - 4).x
 			if do_draw:
-				_text_left(Vector2(cx, base), "HOLD", fs - 4, Color(UiTheme.AMBER.r, UiTheme.AMBER.g, UiTheme.AMBER.b, 0.8))
+				_text_left(Vector2(cx, base), "HOLD", fs - 4, Color(UiTheme.AMBER.r, UiTheme.AMBER.g, UiTheme.AMBER.b, 0.8 * alpha))
 			cx += hw + 6.0
 		var key := str(p.get("key", ""))
 		if key != "":
 			var kw: float = dfont.get_string_size(key, HORIZONTAL_ALIGNMENT_LEFT, -1.0, kfs).x
 			if do_draw:
 				var kh := float(kfs) * 0.86
-				draw_rect(Rect2(cx, base - kh * 0.80, kw + 10.0, kh), UiTheme.AMBER, true)
-				draw_string(dfont, Vector2(cx + 5.0, base + 1.0), key, HORIZONTAL_ALIGNMENT_LEFT, -1.0, kfs, UiTheme.TEXT_DARK)
+				draw_rect(Rect2(cx, base - kh * 0.80, kw + 10.0, kh), Color(UiTheme.AMBER.r, UiTheme.AMBER.g, UiTheme.AMBER.b, UiTheme.AMBER.a * alpha), true)
+				draw_string(dfont, Vector2(cx + 5.0, base + 1.0), key, HORIZONTAL_ALIGNMENT_LEFT, -1.0, kfs, Color(UiTheme.TEXT_DARK.r, UiTheme.TEXT_DARK.g, UiTheme.TEXT_DARK.b, UiTheme.TEXT_DARK.a * alpha))
 			cx += kw + 10.0 + 8.0
 		var label := str(p.get("label", ""))
 		if do_draw:
-			_text_left(Vector2(cx, base), label, fs, col)
+			_text_left(Vector2(cx, base), label, fs, Color(col.r, col.g, col.b, col.a * alpha))
 		cx += _font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs).x
 	return cx - x
 

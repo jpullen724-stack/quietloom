@@ -7,9 +7,10 @@ extends Node
 ## builder on the current ship, Esc opens the pause menu. When the player dies the DEAD state
 ## shows the DeathScreen until the player respawns in a fresh starter ship.
 ##
-## Prompt priority in PILOT: dock candidate -> "F: Dock"; else docked -> "F: Leave cockpit" (tap)
-## / "Hold F: Undock" (hold); else -> "F: Leave cockpit". On foot at your own helm: "F: Sit at
-## helm". Sitting sets vessel.pilot = character; standing clears it.
+## Prompt priority in PILOT: dock candidate -> "F: Dock"; else docked -> tap F acts (Station
+## services / board wreck / leave cockpit) while holding U ("Hold U: Undock") releases the clamps;
+## else -> "F: Leave cockpit". On foot at your own helm: "F: Sit at helm". Sitting sets
+## vessel.pilot = character; standing clears it.
 
 enum State { PILOT, MENU, BUILDER, ON_FOOT, DEAD, LANDED, WARPING }
 
@@ -84,6 +85,7 @@ var _pre_menu_state: int = State.PILOT
 var _f_hold: float = 0.0
 var _f_hold_active: bool = false
 var _f_consumed: bool = false
+var _u_hold: float = 0.0
 var _death_paused_by_us: bool = false
 var _last_death_cause: String = ""
 var _pilot_visible: Array[Vessel] = []
@@ -729,6 +731,7 @@ func sit_at_helm() -> bool:
 	# after sitting at the helm opens Station Services instead of being swallowed.
 	_f_hold_active = false
 	_f_consumed = false
+	_u_hold = 0.0
 	if state != State.ON_FOOT:
 		return false
 	if character == null or not is_instance_valid(character) or not character.alive:
@@ -1407,7 +1410,7 @@ func prompt_text() -> String:
 		return ""
 	return ""
 
-## Secondary prompt line under the primary one (e.g. "Hold F: Undock" while docked in PILOT).
+## Secondary prompt line under the primary one (e.g. "Hold U: Undock" while docked in PILOT).
 func prompt_secondary_text() -> String:
 	if state == State.ON_FOOT:
 		var alt: String = onfoot.prompt_alt if (onfoot != null and is_instance_valid(onfoot)) else ""
@@ -1421,10 +1424,10 @@ func prompt_secondary_text() -> String:
 			return ""
 		if not boarding.has_candidate() and boarding.is_docked(vessel):
 			if _docked_station() != null:
-				return "Hold %s: Undock   |   %s: Walk ship" % [Keys.label("interact"), Keys.label("melee")]
+				return "Hold %s: Undock   |   %s: Walk ship" % [Keys.label("undock"), Keys.label("melee")]
 			if _docked_wreck() != null:
-				return "Hold %s: Undock   |   %s: Scrap wreck" % [Keys.label("interact"), Keys.label("cruise")]
-			return "Hold %s: Undock" % Keys.label("interact")
+				return "Hold %s: Undock   |   %s: Scrap wreck" % [Keys.label("undock"), Keys.label("cruise")]
+			return "Hold %s: Undock" % Keys.label("undock")
 		if not _tutorial_active() and not boarding.has_candidate() and not boarding.is_docked(vessel) and _scrap_target() != null and can_leave_cockpit():
 			return "%s: Leave cockpit" % Keys.label("interact")
 	return ""
@@ -1610,6 +1613,7 @@ func _physics_process(delta: float) -> void:
 		_write_neutral()
 		_f_hold_active = false
 		_f_consumed = false
+		_u_hold = 0.0
 		if vessel != null and not is_instance_valid(vessel):
 			_die("ship destroyed")
 
@@ -1618,12 +1622,14 @@ func _handle_pilot_interact(delta: float) -> void:
 		return
 	if boarding.is_docking():
 		_f_hold_active = false
+		_u_hold = 0.0
 		return
 	if GuideUI.interact_blocked():
 		# F/click was consumed by the guide UI (comms/intro/controls); do not let that same
 		# press open services, dock, or leave the cockpit.
 		_f_hold_active = false
 		_f_consumed = false
+		_u_hold = 0.0
 		return
 	var f_just: bool = Input.is_action_just_pressed("interact")
 	var f_down: bool = Input.is_action_pressed("interact")
@@ -1631,6 +1637,7 @@ func _handle_pilot_interact(delta: float) -> void:
 	if boarding.has_candidate():
 		_f_hold_active = false
 		_f_consumed = false
+		_u_hold = 0.0
 		if f_just:
 			var cv: Vessel = boarding.candidate_vessel
 			if cv != null and _station_is_station(cv):
@@ -1647,6 +1654,7 @@ func _handle_pilot_interact(delta: float) -> void:
 		if Input.is_action_just_pressed("melee") and _docked_station() != null:
 			_f_hold_active = false
 			_f_consumed = true
+			_u_hold = 0.0
 			enter_on_foot()
 			return
 		# X (cruise) scraps a docked wreck explicitly while F boards it.
@@ -1656,22 +1664,29 @@ func _handle_pilot_interact(delta: float) -> void:
 				_scrap_vessel(wr_x)
 				_f_hold_active = false
 				_f_consumed = true
+				_u_hold = 0.0
 				return
+		# Dedicated undock key (U): holding it releases the clamps, so tapping F stays free for
+		# Station Services / boarding a wreck / leaving the cockpit. Neither action blocks the other.
+		if Input.is_action_pressed("undock"):
+			_u_hold += delta
+			if _u_hold >= UNDOCK_HOLD_TIME:
+				_u_hold = 0.0
+				_f_hold_active = false
+				_f_consumed = true
+				boarding.undock_now(vessel)
+				return
+		else:
+			_u_hold = 0.0
 		if f_just and not _f_consumed:
 			_f_hold_active = true
 			_f_hold = 0.0
 		if _f_hold_active:
 			if f_down:
 				_f_hold += delta
-				if _f_hold >= UNDOCK_HOLD_TIME:
-					_f_hold_active = false
-					_f_consumed = true
-					boarding.undock_now(vessel)
-					return
 			elif not f_just:
-				var was_tap: bool = _f_hold < UNDOCK_HOLD_TIME
 				_f_hold_active = false
-				if was_tap and not _f_consumed:
+				if not _f_consumed:
 					var st := _docked_station()
 					if st != null:
 						_open_station_services(st, "")
@@ -1688,6 +1703,7 @@ func _handle_pilot_interact(delta: float) -> void:
 	# wreck in reach, otherwise leave the cockpit.
 	_f_hold_active = false
 	_f_consumed = false
+	_u_hold = 0.0
 	if f_just:
 		# During scripted onboarding F never ejects the pilot into empty space by accident;
 		# leaving the seat is taught as V while docked (or F once landed).

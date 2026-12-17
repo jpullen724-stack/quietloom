@@ -34,6 +34,7 @@ const DEFAULTS := {
 	"gadget": {"key": KEY_G},
 	"pause_aim": {"key": KEY_SPACE},
 	"interact": {"key": KEY_F},
+	"undock": {"key": KEY_U},
 	"map": {"key": KEY_M},
 	"tactical": {"key": KEY_T},
 	"inventory": {"key": KEY_I},
