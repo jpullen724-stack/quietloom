@@ -22,7 +22,7 @@ func _rcs_only_maneuver(ti: Vector2) -> bool:
 			continue
 		saw_active = true
 		if vessel._thr_omni[i] != 0:
-			return false
+			continue
 		if ti.x * vessel._thr_dx[i] + ti.y * vessel._thr_dy[i] > 0.05:
 			return false
 	return saw_active
