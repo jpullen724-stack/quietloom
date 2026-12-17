@@ -23,6 +23,7 @@ func run(t: TestCtx) -> void:
 	await _test_camera(t)
 	await _test_thrust(t)
 	await _test_turn(t)
+	await _test_reverse_and_strafe(t)
 	await _test_boost_fuel(t)
 	await _test_brake(t)
 	await _test_pause_menu(t)
@@ -226,6 +227,48 @@ func _test_turn(t: TestCtx) -> void:
 	Input.action_release("turn_left")
 	var rot3 := v.global_rotation
 	t.lt(rot3 - rot2, -0.05, "turn_left rotates the ship counter-clockwise (delta %.3f)" % (rot3 - rot2))
+
+func _test_reverse_and_strafe(t: TestCtx) -> void:
+	var v := _vessel()
+	# Reverse: S backs away from the facing without flipping the hull.
+	await _ensure_stopped(t)
+	var rot0 := v.global_rotation
+	var facing0 := Vector2.RIGHT.rotated(rot0)
+	var start_back := _focus_world(v)
+	Input.action_press("thrust_back")
+	await t.step(75)
+	var back_speed := v.linear_velocity.dot(facing0)
+	Input.action_release("thrust_back")
+	var moved_back := (_focus_world(v) - start_back).dot(facing0)
+	t.lt(moved_back, -5.0, "holding thrust_back backs the ship away without turning around (moved %.1f)" % moved_back)
+	t.lt(back_speed, -5.0, "thrust_back builds reverse velocity (%.1f)" % back_speed)
+	t.gt(Vector2.RIGHT.rotated(v.global_rotation).dot(facing0), 0.99, "reverse thrust keeps the hull facing the same way (rot %.3f -> %.3f)" % [rot0, v.global_rotation])
+	await _ensure_stopped(t)
+	# Strafe: Q/E slide sideways without rotating the hull.
+	var rot1 := v.global_rotation
+	var facing1 := Vector2.RIGHT.rotated(rot1)
+	var right1 := Vector2(0.0, 1.0).rotated(rot1)
+	var start_right := _focus_world(v)
+	Input.action_press("strafe_right")
+	await t.step(75)
+	var right_speed := v.linear_velocity.dot(right1)
+	Input.action_release("strafe_right")
+	var moved_right := (_focus_world(v) - start_right).dot(right1)
+	t.gt(moved_right, 5.0, "holding strafe_right slides the ship right of its facing (moved %.1f)" % moved_right)
+	t.gt(right_speed, 5.0, "strafe_right builds lateral velocity (%.1f)" % right_speed)
+	t.gt(Vector2.RIGHT.rotated(v.global_rotation).dot(facing1), 0.99, "strafe_right keeps the hull facing the same way (rot %.3f -> %.3f)" % [rot1, v.global_rotation])
+	await _ensure_stopped(t)
+	var rot2 := v.global_rotation
+	var facing2 := Vector2.RIGHT.rotated(rot2)
+	var right2 := Vector2(0.0, 1.0).rotated(rot2)
+	var start_left := _focus_world(v)
+	Input.action_press("strafe_left")
+	await t.step(75)
+	Input.action_release("strafe_left")
+	var moved_left := (_focus_world(v) - start_left).dot(right2)
+	t.lt(moved_left, -5.0, "holding strafe_left slides the ship left of its facing (moved %.1f)" % moved_left)
+	t.gt(Vector2.RIGHT.rotated(v.global_rotation).dot(facing2), 0.99, "strafe_left keeps the hull facing the same way (rot %.3f -> %.3f)" % [rot2, v.global_rotation])
+	await _ensure_stopped(t)
 
 func _test_boost_fuel(t: TestCtx) -> void:
 	var v := _vessel()
