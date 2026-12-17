@@ -115,6 +115,11 @@ static func model_offset_for_world(world_offset: Vector2, global_rot: float, mir
 static func mirror_center_y(v: Vessel) -> float:
 	if v == null or not is_instance_valid(v) or v.design == null:
 		return 0.0
+	# Reads the bounds cached once per rebuild: calling design.bounds() from every _draw would
+	# rescan thousands of parts per frame on large vessels.
+	var cached: Rect2 = v._hull_bounds_px
+	if cached.size.y > 0.0:
+		return cached.position.y + cached.size.y * 0.5
 	var b: Rect2i = v.design.bounds()
 	if b.size.y <= 0:
 		return 0.0

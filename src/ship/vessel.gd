@@ -77,6 +77,9 @@ var _thr_lvl: PackedFloat32Array = PackedFloat32Array()
 # [uid, tex, dst_rect, src_rect, emissive_tex, part_paint]; _vis_emissive lists cache indices with glow.
 var _vis_cache: Array = []
 var _vis_emissive: PackedInt32Array = PackedInt32Array()
+## Cached design-bounds rect in local px (from _rebuild_vis_cache); mirroring/plumes read this
+## instead of recomputing design.bounds() over every part on each draw.
+var _hull_bounds_px: Rect2 = Rect2()
 # Merged ink/outline/shadow mask built from the part sprites (see ShipSilhouette).
 var _sil_tex: ImageTexture = null
 var _sil_rect: Rect2 = Rect2()
@@ -609,9 +612,14 @@ func _rebuild_vis_cache() -> void:
 	_vis_emissive.resize(0)
 	_sil_tex = null
 	_sil_rect = Rect2()
+	_hull_bounds_px = Rect2()
 	if design == null:
 		return
 	var part_px := float(C.PART)
+	var design_bounds: Rect2i = design.bounds()
+	_hull_bounds_px = Rect2(
+		Vector2(design_bounds.position) * part_px,
+		Vector2(design_bounds.size) * part_px)
 	for uid_v: Variant in design.parts:
 		var uid: int = int(uid_v)
 		var p: Dictionary = design.parts[uid_v]

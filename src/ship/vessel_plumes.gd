@@ -38,11 +38,13 @@ func _draw_rcs_puffs(ti: Vector2, my: float, _mirror_y: float = 0.0) -> void:
 	if force_vis.length_squared() < 0.000001:
 		return
 	var exhaust: Vector2 = -force_vis.normalized()
-	var bounds: Rect2i = vessel.design.bounds()
-	if bounds.size.x <= 0 or bounds.size.y <= 0:
-		return
-	var part := float(C.PART)
-	var rect := Rect2(Vector2(bounds.position) * part, Vector2(bounds.size) * part)
+	var rect: Rect2 = vessel._hull_bounds_px
+	if rect.size.x <= 0.0 or rect.size.y <= 0.0:
+		var bounds: Rect2i = vessel.design.bounds()
+		if bounds.size.x <= 0 or bounds.size.y <= 0:
+			return
+		var part := float(C.PART)
+		rect = Rect2(Vector2(bounds.position) * part, Vector2(bounds.size) * part)
 	var half := rect.size * 0.5
 	var center := rect.get_center()
 	var tx := half.x / maxf(absf(exhaust.x), 0.0001)
