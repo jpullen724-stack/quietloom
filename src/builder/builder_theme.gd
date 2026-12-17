@@ -281,6 +281,15 @@ static func format_duration(seconds: float) -> String:
 
 # --- part descriptions -----------------------------------------------------------------------
 
+## Short placement hint for propulsion parts: embedded omni RCS pushes every way; directional
+## thrusters only push along their arrow/facing.
+static func thrust_usage_hint(def: Dictionary) -> String:
+	if float(def.get("thrust", 0.0)) <= 0.0:
+		return ""
+	if bool(def.get("omni", false)):
+		return "Embedded omnidirectional RCS quad: pushes forward, reverse, left and right."
+	return "Directional thruster: pushes only along its arrow/facing - rotate it to cover the direction you need."
+
 ## Every notable stat of a part, one "Label: value" line per stat, for tooltips and inspectors.
 static func part_stat_lines(def_id: String, def: Dictionary) -> Array[String]:
 	var lines: Array[String] = []
@@ -305,9 +314,9 @@ static func part_stat_lines(def_id: String, def: Dictionary) -> Array[String]:
 		lines.append("Heat dissipation: %s/s" % fmt_num(float(def.get("heat_diss", 0.0))))
 	if float(def.get("thrust", 0.0)) > 0.0:
 		if bool(def.get("omni", false)):
-			lines.append("Thrust: %s in all directions (RCS)" % fmt_num(float(def.get("thrust", 0.0))))
+			lines.append("Thrust: %s in all directions (embedded RCS quad, omnidirectional)" % fmt_num(float(def.get("thrust", 0.0))))
 		else:
-			lines.append("Thrust: %s along facing" % fmt_num(float(def.get("thrust", 0.0))))
+			lines.append("Thrust: %s along its facing/arrow (directional)" % fmt_num(float(def.get("thrust", 0.0))))
 	if float(def.get("torque", 0.0)) > 0.0:
 		lines.append("Torque: %s" % fmt_num(float(def.get("torque", 0.0))))
 	if float(def.get("energy_cap", 0.0)) > 0.0:
@@ -380,6 +389,9 @@ static func part_tooltip_bbcode(def_id: String, def: Dictionary) -> String:
 	var desc := str(def.get("desc", ""))
 	if desc != "":
 		out += "[color=#b9c7d6]%s[/color]\n" % desc
+	var usage := thrust_usage_hint(def)
+	if usage != "":
+		out += "[color=#ffd27a]%s[/color]\n" % usage
 	out += "\n"
 	for line_v: Variant in part_stat_lines(def_id, def):
 		var line := str(line_v)

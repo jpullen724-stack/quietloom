@@ -117,7 +117,8 @@ ships use one centreline row, even-height ships use a two-row centre band with s
 cockpit pair with a same-role filler on the mirrored cell), the hull is one connected structure
 with a continuous centreline spine and no isolated single-cell protrusions, and RCS quads come
 in strict mirrored top/bottom pairs instead of a one-sided cluster. All six still cover
-forward/reverse/left/right with real part thrust (no legacy fly-by-wire fill), power draw is
+forward/reverse/left/right with real embedded part thrust (RCS quads are omnidirectional, directional
+engines push only along their facing; there is no main-engine vector fill), power draw is
 covered by generation (the starter is now self-powered too), radiators cover the worst diagonal
 burn, and every doored interior room is reachable from the core room.
 
@@ -132,13 +133,58 @@ burn, and every doored interior room is reachable from the core room.
 
 `station()` (immobile orbital hub with `st_dock` ports at (3,9),(6,9),(9,9)) and `wreck()` (broken,
 core-less) are unchanged in role and layout. Regression coverage lives in
-`tests/suites/test_ship_design.gd` (615 checks: all-six-ship thrust coverage/symmetry/no-fly-by-
-wire/no-vector proof, power/heat budget, strict top/bottom RCS balance, longitudinal occupancy
-symmetry, role-matched mirrored cells, no isolated protrusions, connected hull and continuous
-centre spine, interior core reachability, structural cells) and `tests/suites/test_flight_movement.gd`
-(261 checks: all six defaults fly in four directions without spin, sustained reverse/strafe
-power/heat/hull checks, a layout symmetry/RCS balance regression, plus the synthetic
-forward-only fallback test).
+`tests/suites/test_ship_design.gd` (615 checks: all-six-ship thrust coverage/symmetry/power/heat
+budget, strict top/bottom RCS balance, longitudinal occupancy symmetry, role-matched mirrored cells,
+no isolated protrusions, connected hull and continuous centre spine, interior core reachability,
+structural cells) and `tests/suites/test_flight_movement.gd` (341 checks: all six defaults fly in
+four directions without spin, sustained reverse/strafe power/heat/hull checks, RCS draw scaling,
+embedded-thrust proof on synthetic hulls, a layout symmetry/RCS balance regression, plumes/puffs
+and tutorial/controls copy).
+
+### Embedded thrust, builder coverage and shipwright tutorial redesign
+
+- **Truly embedded thrust physics:** `Vessel._integrate_forces` has no main-engine fly-by-wire
+  vector fill. An omni RCS quad (`omni: true`) pushes every local axis with balanced thrust through
+  the centre of mass (no stray spin when sliding/backing); a directional thruster pushes only along
+  its facing/arrow, applies force at its own off-centre position (real torque) and draws power/heat
+  only when the commanded local input has a positive component along that facing. A forward-only
+  hull asked to reverse or strafe produces zero force, zero thruster power/heat, no plume and no
+  spin. `brake` simply requests thrust opposite local velocity, so only installed thrusters pointing
+  that way can slow the drift: an RCS/default ship can cancel any drift, while a forward-only ship
+  cannot cancel forward or sideways drift (its forward engine does oppose backward drift).
+- **Builder stats and compass:** the STATS panel has a `THRUST COVERAGE` heading/hint and labeled
+  `Forward`, `Reverse`, `Left`, `Right` bars. Any axis with zero actual thrust shows a loud red
+  `NO THRUST` label (with a tooltip explaining which direction cannot be flown), not a faint dash.
+  The canvas draws a low-clutter four-axis thrust compass in the top-right corner, with arrow
+  lengths sized to actual fwd/rev/left/right stats, red crosses for missing axes and an explicit
+  `NO THRUST: …` / `ALL DIRECTIONS COVERED` footer; it reads live `compute_stats()` so edits update
+  it immediately. Placed thrusters, placement/move ghosts and mirror previews all show the same
+  thrust arrows (four-way for RCS quads, single arrow along facing for directional thrusters).
+- **Non-blocking validation warnings:** `BuilderModel.validate()` adds warning items (never errors;
+  Apply stays enabled) for mobile kinds with parts: one consolidated `No thrusters: this vessel
+  cannot move - add a directional thruster or an RCS quad` when nothing produces thrust, otherwise
+  one actionable warning per uncovered direction (forward/reverse/left/right) naming the RCS quad
+  or the correctly facing directional thruster fix. RCS quads clear all four warnings live;
+  stations and empty drafts are skipped. Part tooltips/inspector lines now describe RCS quads as
+  embedded omnidirectional thrust and directional thrusters as pushing along their arrow/facing.
+- **Onboarding copy:** Orin Kade's First Refit chapter and the dock/pilot hints teach the scheme:
+  press `B` for the builder, `STATS` lists Forward/Reverse/Left/Right, RCS quads push every
+  direction, directional thrusters only push along their arrow/facing, `NO THRUST` means you cannot
+  move that way, check validation warnings and Apply. When a tutorial is active the builder shows a
+  prominent shipwright banner with the same 4-way coverage/validation reminder. The controls sheet
+  footer explains reverse/strafe need thrusters or an RCS quad pointing that way (defaults have RCS,
+  custom hulls may not). Tutorial step IDs/count (26) and progression logic are unchanged.
+- **Tests:** `test_flight_movement` 341 checks (embedded-thrust synthetic forward-only vs directional
+  hulls, RCS draw scaling, brownout without vectoring, RCS-only puffs vs directional plumes, tutorial
+  copy), `test_builder` 688 checks (missing-direction/no-thruster warnings, RCS clearing warnings,
+  non-blocking Apply, NO THRUST labels, compass/arrow helpers, tooltips/inspector, live builder
+  banner/ghost preview), `breaker/physics/flight` 23 checks (forward-only brake/strafe/reverse
+  semantics restored). Full headless suite: **54 suites, 19,291 checks, 1 failed** — the only miss
+  is the pre-existing `test_vessel` 2000-part per-tick perf threshold on this machine (2302 µs vs
+  1000 µs; HEAD baseline `vessel.gd` measured 2313 µs), all other suites green. Legacy
+  `Vessel.MANEUVER_*` constants remain declared only as compatibility references for
+  `tests/suites/test_ship_design.gd`, which is outside this pass's file ownership; flight physics
+  no longer reads them.
 
 ### Friend PR #1 merged: benchmark suite, F3 perf overlay, rendering optimizations, Vulkan Forward+
 
@@ -374,7 +420,12 @@ hostile fleet:
   practice targets staged beside the pilot, an ore-vein waypoint on the homeworld, single-visit
   builder refit, warp fuel kept in ship cargo across station docking and refits, a guard that
   keeps the loaner's Warp Drive fitted during the lessons, and a signal-echo wreck staged near
-  the first warp arrival point.
+  the first warp arrival point. The First Refit chapter teaches embedded thrust construction:
+  `B` opens the builder, `STATS` lists Forward/Reverse/Left/Right, RCS quads push every direction,
+  directional thrusters only push along their arrow/facing, `NO THRUST` means the ship cannot move
+  that way, and validation warnings should be cleared before Apply; the dock/pilot hints and
+  controls footer note that reverse/strafe need thrusters or RCS pointing that way (the loaner has
+  RCS quads, custom hulls may not).
 - **Always one objective + waypoint:** a compact objective card sits top-right; a single amber
   waypoint marker/distance (or edge arrow) points at the next thing; contextual hints disappear
   once done. The HUD only reveals widgets as chapters unlock them.
@@ -498,13 +549,20 @@ physical key codes, so WASD stays in the same place on any keyboard layout.
 - One continuous 2D world per star system: no scene change between space and a planet surface. A
   planet is a huge flat disc (radius 9,000–18,000 px) at its orbital position; flying onto it *is*
   descending onto it. The camera never rotates; ship-local `+X` is forward.
-- Thrust, turn and strafe come from real parts: thrusters push at their own positions, so off-centre
-  engines spin you; reaction wheels and RCS counter torque up to their capacity. Every built-in
-  mobile default (Starter, Pathfinder, Gnat Drone, Gunship, Hauler, Mothership) is Nimbatus-style
-  omnidirectional: RCS quads around the hull provide real forward/reverse/lateral jets, so basic
-  movement never relies on fly-by-wire. Only synthetic/user forward-only designs use the legacy
-  45%/40% main-engine vectoring fallback. Power, heat, fuel and ammo are real limits. Boosting
-  burns fuel; normal flight does not.
+- Thrust, turn and strafe come from real parts and movement is **embedded**: there is no
+  main-engine fly-by-wire vector fill. Thrusters push at their own positions, so off-centre
+  directional engines spin you; reaction wheels and RCS counter torque up to their capacity. An
+  **RCS quad** (`omni`) pushes every local direction (forward/reverse/left/right) with balanced
+  thrust through the centre of mass (no stray spin when sliding or backing up), while a
+  **directional thruster** pushes only along its facing/arrow and applies its force off-centre at
+  its own position. A forward-only hull asked to reverse or strafe produces zero force, draws no
+  thruster power/heat, shows no plume and does not spin. **Brake** fires only installed thrusters
+  pointing opposite local drift: an RCS/default ship can stop any drift; a forward-only ship
+  cannot cancel forward or sideways drift (its forward engine does oppose backward drift). Every
+  built-in mobile default (Starter, Pathfinder, Gnat Drone, Gunship, Hauler, Mothership) is
+  Nimbatus-style omnidirectional, with RCS quads around the hull providing real
+  forward/reverse/lateral jets. Power, heat, fuel and ammo are real limits. Boosting burns fuel;
+  normal flight does not.
 - Approach a planet and the atmosphere ring zooms the camera in, tints the view and streams terrain
   chunks around you. Press `L` low and slow over clear, solid ground to land; press `L` again to take
   off. Terrain collisions apply to projectiles while over the ground.
@@ -525,10 +583,26 @@ physical key codes, so WASD stays in the same place on any keyboard layout.
 - Place, remove, rotate, pick and drag-paint parts on a 32 px grid from 66 part definitions across
   structure, propulsion, power, defense, control, cargo, weapons, utility, crew, logic and station
   categories. Multi-cell parts, mirror symmetry, hull paint and per-part paint are supported.
-- The live stats panel tracks mass, acceleration, turn rate, directional thrust balance, power
-  generation/draw, heat, shield, cargo, fuel, part count and cost; the validation panel lists
-  clickable errors/warnings (missing core, disconnected parts, blocked weapons/thrusters, ...).
-  Centre of mass, thrust vectors and weapon arcs are drawn on the canvas.
+- The live stats panel tracks mass, acceleration, turn rate, power generation/draw, heat, shield,
+  cargo, fuel, part count and cost, plus a `THRUST COVERAGE` block with labeled
+  `Forward` / `Reverse` / `Left` / `Right` bars: any direction with zero actual thrust shows a loud
+  red `NO THRUST` label with a tooltip (RCS quad pushes every direction; directional thrusters push
+  only along their arrow/facing).
+- The validation panel lists clickable errors/warnings (missing core, disconnected parts, blocked
+  weapons/thrusters, ...). Builder warnings are advisory and never disable Apply: a mobile design
+  with parts gets one `No thrusters: this vessel cannot move - add a directional thruster or an RCS
+  quad` warning when nothing produces thrust, or one actionable `No reverse thrust` / `No left
+  thrust` / `No right thrust` / `No forward thrust` warning per uncovered direction (add an RCS quad
+  or a correctly facing directional thruster); an RCS quad clears all four live. Part tooltips and
+  the inspector describe RCS quads as embedded omnidirectional thrust and directional thrusters as
+  pushing along their facing/arrow.
+- The canvas draws per-part thrust arrows (four-way for RCS quads, single facing arrow for
+  directional thrusters) on placed parts, placement/move ghosts and mirror previews, plus a compact
+  top-right four-axis thrust compass with arrows sized to actual fwd/rev/left/right authority, red
+  crosses for missing axes and a `NO THRUST: …` / `ALL DIRECTIONS COVERED` footer. Centre of mass
+  and weapon/logic links are drawn too. When a tutorial is active the builder adds a shipwright
+  banner reminding the player to check all four STATS directions, RCS vs directional arrows,
+  `NO THRUST` and validation warnings before Apply.
 - **Fire-group bindings:** bind any part to slots `part_1`…`part_12` (keys `1`–`0 - =`); hold/toggle
   behaviour and logic channels are configurable in the inspector. The HUD binding bar shows the bound
   part's own art crop for each slot (and `+N` when several parts share a slot).
