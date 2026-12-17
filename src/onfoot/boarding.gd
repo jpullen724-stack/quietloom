@@ -381,6 +381,11 @@ func _complete_dock(pv: Vessel, target: Vessel) -> void:
 	if pv.is_inside_tree():
 		PhysicsServer2D.body_set_state(pv.get_rid(), PhysicsServer2D.BODY_STATE_TRANSFORM, _to_xf)
 	_restore_own_freeze(pv, true)
+	# Release the docked leader at rest with neutral controls: any velocity or held input left
+	# over from the approach must not shove/twist the vessel (and its docked station) afterwards.
+	pv.linear_velocity = Vector2.ZERO
+	pv.angular_velocity = 0.0
+	_player_neutral(pv)
 	var cand: Dictionary = dock_cand
 	var clamp_uid := int(cand.get("clamp_uid", 0))
 	var cell_v: Variant = cand.get("cell", Vector2i.ZERO)

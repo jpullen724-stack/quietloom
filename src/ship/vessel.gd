@@ -696,6 +696,12 @@ func _physics_process(delta: float) -> void:
 func _integrate_forces(state: PhysicsDirectBodyState2D) -> void:
 	if design == null:
 		return
+	# Frozen bodies (stations, docked followers, landed ships) are inert: never run reactor heat /
+	# overheat damage on them. A station becoming a kinematic dock follower must not cook itself
+	# with its own (unradiated) reactor heat while a player is docked.
+	if freeze:
+		_now_overheated = false
+		return
 	_in_integrate = true
 	var dt: float = state.step
 	if dt <= 0.0:

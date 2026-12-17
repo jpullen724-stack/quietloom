@@ -402,6 +402,14 @@ func _step_def(id: String) -> Dictionary:
 			return st_v as Dictionary
 	return {}
 
+func _vessel_hp_total(v: Vessel) -> float:
+	var total := 0.0
+	if v == null or not is_instance_valid(v) or v.design == null:
+		return total
+	for uid_v: Variant in v.design.parts.keys():
+		total += v.part_hp(int(uid_v))
+	return total
+
 func _test_playtest_regressions(t: TestCtx) -> void:
 	t.eq(TutorialGuide.STEPS.size(), 26, "tutorial defines all 26 onboarding steps")
 	t.ok(str(_step_def("warp").get("hint", "")).find("Pathfinder") >= 0 and str(_step_def("warp").get("hint", "")).find("helm") >= 0, "warp step hint points at the Pathfinder helm")
@@ -416,9 +424,21 @@ func _test_playtest_regressions(t: TestCtx) -> void:
 	_inv = _main.get("inventory") as Inventory
 	_tut = _main.get("tutorial_guide") as TutorialGuide
 	_comms = _main.get("comms_director") as CommsDirector
+	# Intro/comms cards block weapon fire (clicking a card to advance must not shoot a docked station).
+	var guide := _main.get("guide_ui") as GuideUI
+	if guide != null:
+		guide._process(0.016)
+		t.eq(GuideUI.fire_blocked(), true, "intro card blocks weapon fire")
+		Input.action_press("fire")
+		await t.step(2)
+		Input.action_release("fire")
+		t.eq((_player.vessel.control.get("fire", {}) as Dictionary).is_empty(), true, "holding fire under the intro does not arm ship weapons")
 	_tut.start_tutorial(false)
 	_comms.clear_all()
 	await t.step(2)
+	if guide != null:
+		guide._process(0.016)
+		t.eq(GuideUI.fire_blocked(), false, "closing the intro/comms clears the fire block")
 	var station := _sys.station_list[0] as Vessel
 	_player.place_ship(Targeting.center(station) + Vector2(-560.0, 0.0), 0.0)
 	await t.step(4)
@@ -432,6 +452,26 @@ func _test_playtest_regressions(t: TestCtx) -> void:
 	await t.step(72)
 	t.ok(Boarding.is_docked(_player.vessel), "F completes the assisted guided dock")
 	t.eq(str(_tut.current_step().get("id", "")), "leave_cockpit", "assisted dock advances the tutorial to leave_cockpit")
+	# Docked controls must be neutral: holding thrust/turn/fire cannot tow/rotate the station or shoot it.
+	var st_pos0 := station.global_position
+	var st_rot0 := station.global_rotation
+	var st_hp0 := _vessel_hp_total(station)
+	var pv_docked: Vessel = _player.vessel
+	Input.action_press("fire")
+	Input.action_press("turn_right")
+	Input.action_press("thrust_fwd")
+	await t.step(90)
+	Input.action_release("fire")
+	Input.action_release("turn_right")
+	Input.action_release("thrust_fwd")
+	await t.step(6)
+	t.lt(station.global_position.distance_to(st_pos0), 0.5, "docked ship input does not tow the station (moved %.2f px)" % station.global_position.distance_to(st_pos0))
+	t.lt(absf(angle_difference(st_rot0, station.global_rotation)), deg_to_rad(0.25), "docked ship input does not rotate the station")
+	t.approx(_vessel_hp_total(station), st_hp0, 0.01, "docked ship fire input does not damage the station")
+	t.ok(Boarding.is_docked(pv_docked), "ship stays cleanly docked after mashing docked controls")
+	if is_instance_valid(pv_docked):
+		var ctrl: Dictionary = pv_docked.control
+		t.ok((ctrl.get("thrust", Vector2.ZERO) as Vector2).length() < 0.01 and absf(float(ctrl.get("turn", 0.0))) < 0.01 and (ctrl.get("fire", {}) as Dictionary).is_empty(), "docked vessel controls stay neutral")
 	# sit_at_helm resets the interact latch so the very first F tap opens services
 	_player.enter_on_foot()
 	await t.step(2)

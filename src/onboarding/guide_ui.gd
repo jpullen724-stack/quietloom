@@ -20,9 +20,15 @@ const GREEN := Color(0.50, 0.88, 0.63, 1.0)
 ## Physics frame until which gameplay interact presses are ignored after the guide UI consumed
 ## the same F/Enter/click (comms/intro/controls). Stops dialogue dismissal firing ship actions.
 static var _interact_block_frame: int = -1
+static var _fire_block_frame: int = -1
 
 static func interact_blocked() -> bool:
 	return Engine.get_physics_frames() <= _interact_block_frame
+
+## Fire is also ignored while an intro/comms card is up (clicking the card to advance must not
+## shoot the station you are docked to, or fire a pistol/gun).
+static func fire_blocked() -> bool:
+	return Engine.get_physics_frames() <= _fire_block_frame
 
 var tutorial: TutorialGuide = null
 var comms: CommsDirector = null
@@ -85,6 +91,15 @@ func _process(delta: float) -> void:
 	if _redraw_t <= 0.0:
 		_redraw_t = 1.0 / 24.0
 		queue_redraw()
+	var modal_open := false
+	var tut := _active_tutorial()
+	if tut != null:
+		modal_open = tut.needs_intro()
+		if not modal_open:
+			var dm := _active_comms()
+			modal_open = dm != null and dm.has_call()
+	if modal_open:
+		_fire_block_frame = Engine.get_physics_frames() + 1
 
 # --- input ------------------------------------------------------------------------------------
 
@@ -178,6 +193,7 @@ func _input(event: InputEvent) -> void:
 
 func _consume() -> void:
 	_interact_block_frame = Engine.get_physics_frames() + 1
+	_fire_block_frame = Engine.get_physics_frames() + 1
 	if get_viewport() != null:
 		get_viewport().set_input_as_handled()
 

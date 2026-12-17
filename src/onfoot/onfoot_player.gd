@@ -930,6 +930,8 @@ func _handle_surface_combat(delta: float) -> void:
 	if w.is_empty():
 		return
 	var automatic: bool = wid == "smg"
+	if GuideUI.fire_blocked():
+		return
 	var want_fire: bool = Input.is_action_pressed("fire") if automatic else Input.is_action_just_pressed("fire")
 	if not want_fire or reload_left > 0.0:
 		return
@@ -1532,6 +1534,8 @@ func _handle_weapons(delta: float) -> void:
 	if w.is_empty():
 		return
 	var automatic: bool = wid == "smg"
+	if GuideUI.fire_blocked():
+		return
 	var want_fire: bool = Input.is_action_pressed("fire") if automatic else Input.is_action_just_pressed("fire")
 	if not want_fire:
 		return

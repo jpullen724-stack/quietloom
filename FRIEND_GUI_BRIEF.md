@@ -119,9 +119,13 @@ Files already restyled (first pass, may still have rough edges / leftover hard-c
   `ServicesScreen`, `MarketScreen`, `MissionsScreen`, `Hud` helpers like `binding_slots()`,
   `binding_icon()`, `target_state()`, etc.).
 - Input consumption: when a comms call / intro / controls / crew panel is open, `GuideUI`
-  consumes F / click / Enter / Esc and arms a short static interact block (`GuideUI.interact_blocked()`)
-  so dismissing dialogue never triggers docked F actions, crate/sit interactions, or fires guns.
-  Keep that block in mind when adding new polled interact handlers in `Player` / `OnFootPlayer`.
+  consumes F / click / Enter / Esc and arms short static interact/fire blocks
+  (`GuideUI.interact_blocked()`, `GuideUI.fire_blocked()`) so dismissing dialogue never triggers
+  docked F actions, crate/sit interactions, or fires ship/on-foot guns. Keep those blocks in mind
+  when adding new polled interact or fire handlers in `Player` / `OnFootPlayer`.
+- Docked controls are neutral: `Player` ignores thrust/turn/fire/autopilot while docking or clamped
+  so the station follower cannot be towed, rotated or shot; frozen vessels skip thermal/overheat
+  integration in `Vessel._integrate_forces`.
 - Objective card header uses 1-based `CH n / 7` and draws one dot per step (26 total) coloured by
   `step.index`; `GuideUI` no longer has a stale `STEPS_COUNT` constant.
 - Closing any `ScreenManager` screen arms a short `Player._map_block_frame` guard so the closing key

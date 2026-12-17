@@ -8,6 +8,7 @@ const MAIN_SCENE := "res://src/main.tscn"
 const SETTING_KEYS: Array[String] = [
 	"gfx_preset", "gi", "shadows", "glow", "particles", "debris", "res_scale",
 	"vol_master", "vol_music", "vol_sfx", "window_mode", "vsync", "fps_cap",
+	"path_tracing", "ray_tracing", "upscaler",
 ]
 
 var _saved: Dictionary = {}
@@ -21,6 +22,7 @@ func run(t: TestCtx) -> void:
 	_apply_mem({
 		"gfx_preset": "High", "gi": true, "shadows": true, "glow": true,
 		"particles": 1.0, "debris": true, "res_scale": 1.0,
+		"path_tracing": false, "ray_tracing": false, "upscaler": "off",
 	})
 	# Earlier suites in the same headless process may leave shared state behind.
 	Game.mode = C.GAME_NORMAL

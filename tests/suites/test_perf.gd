@@ -14,6 +14,7 @@ const MAIN_SCENE := "res://src/main.tscn"
 const Common := preload("res://tests/scenarios/base_scene_common.gd")
 const SETTING_KEYS: Array[String] = [
 	"gfx_preset", "gi", "shadows", "glow", "particles", "debris", "res_scale", "auto_perf", "fps_cap",
+	"path_tracing", "ray_tracing", "upscaler",
 ]
 
 class FakePlanet extends Node2D:
@@ -33,6 +34,7 @@ func run(t: TestCtx) -> void:
 	_apply_mem({
 		"gfx_preset": "High", "gi": true, "shadows": true, "glow": true,
 		"particles": 1.0, "debris": true, "res_scale": 1.0, "auto_perf": true,
+		"path_tracing": false, "ray_tracing": false, "upscaler": "off",
 	})
 	Settings.reset_perf()
 	_test_watchdog(t)

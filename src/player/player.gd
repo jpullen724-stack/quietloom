@@ -1589,14 +1589,20 @@ func _physics_process(delta: float) -> void:
 		if _can_use("scan", "The scanner"):
 			_call_scanner_scan()
 	if _vessel_valid():
-		_write_pilot_controls(vessel)
-		# Pilot crew perk: autopilot flies to the navigation waypoint until you grab the stick.
-		var crew_p := _ship_crew()
-		if crew_p != null and crew_p.autopilot_active():
-			if _pilot_manual_input():
-				crew_p.cancel_autopilot("manual")
-			else:
-				_apply_autopilot(vessel, delta)
+		# While clamped (including the docking ease) flight controls and triggers are neutral:
+		# input keys must never rotate/tow the station or fire into the hull the ship is docked to.
+		var dock_locked: bool = boarding != null and is_instance_valid(boarding) and (boarding.is_docking() or boarding.is_docked(vessel))
+		if dock_locked:
+			_write_neutral()
+		else:
+			_write_pilot_controls(vessel)
+			# Pilot crew perk: autopilot flies to the navigation waypoint until you grab the stick.
+			var crew_p := _ship_crew()
+			if crew_p != null and crew_p.autopilot_active():
+				if _pilot_manual_input():
+					crew_p.cancel_autopilot("manual")
+				else:
+					_apply_autopilot(vessel, delta)
 		_handle_pilot_interact(delta)
 		_update_pilot_visibility()
 		_update_pilot_atmosphere(delta)
@@ -1766,12 +1772,13 @@ func _write_pilot_controls(v: Vessel) -> void:
 	# (part_1..part_12) each fire their own group directly. Toggle weapons flip on press edges
 	# inside the WeaponController.
 	var fire_map: Dictionary = {}
-	if Input.is_action_pressed("fire"):
-		fire_map["part_1"] = true
-	for i in C.BIND_SLOTS:
-		var slot: String = Keys.SLOT_ACTIONS[i]
-		if Input.is_action_pressed(slot):
-			fire_map[slot] = true
+	if not GuideUI.fire_blocked():
+		if Input.is_action_pressed("fire"):
+			fire_map["part_1"] = true
+		for i in C.BIND_SLOTS:
+			var slot: String = Keys.SLOT_ACTIONS[i]
+			if Input.is_action_pressed(slot):
+				fire_map[slot] = true
 	c["fire"] = fire_map
 
 func _write_neutral_to(v: Vessel) -> void:
