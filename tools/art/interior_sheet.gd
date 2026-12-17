@@ -1,8 +1,9 @@
 extends Node
 ## Windowed contact sheet for the interior art: a ship-interior room mock-up assembled from the
-## baked 8x8 tiles (normal-mapped CanvasTexture + additive emissive atlas) lit by one PointLight2D
+## baked 16x16 tiles (normal-mapped CanvasTexture + additive emissive atlas) lit by one PointLight2D
 ## under a dark CanvasModulate with HDR glow, plus a 6x character line-up (all kinds, 3 frames),
 ## the on-foot icon row and the full 48-tile gallery. Designed for a 1600x900 window.
+## TILE is the 8 world-unit interior tile size (C.ITILE); each tile's source art is 16x16 px.
 ##
 ## Run it through the windowed shot tool (which captures and saves the PNG):
 ##   tools\godot.cmd --path . --quit-after 300 res://tests/shot.tscn -- ^
@@ -13,7 +14,7 @@ extends Node
 
 const W: int = 1600
 const H: int = 900
-const TILE: int = 8
+const TILE: int = 8        # world units per interior tile (unchanged); source art is 16x16 px
 const SCALE: int = 4
 const ROOM_ORIGIN := Vector2(24, 54)
 const COLS: int = 24
@@ -93,6 +94,9 @@ class Room extends Node2D:
 	var pass_emissive: bool = false
 	var draw_chars: bool = true
 
+	func _init() -> void:
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+
 	func _draw() -> void:
 		var tex: CanvasTexture = Art.interior_tex()
 		var s: float = float(SCALE)
@@ -140,6 +144,9 @@ class Room extends Node2D:
 				draw_texture_rect_region(ctex, Rect2(pos, Vector2(size_px, size_px)), crect, Color(1, 1, 1, 1))
 
 class SheetUi extends Node2D:
+	func _init() -> void:
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+
 	func _draw() -> void:
 		var font: Font = ThemeDB.fallback_font
 		var accent := Color(0.45, 0.9, 0.95)
@@ -148,14 +155,14 @@ class SheetUi extends Node2D:
 		# title bar
 		draw_rect(Rect2(0, 0, W, 34), Color(0.08, 0.105, 0.17))
 		draw_rect(Rect2(0, 33, W, 1), Color(0.25, 0.55, 0.68))
-		draw_string(font, Vector2(14, 23), "QUIETLOOM - INTERIOR TILES + CHARACTERS: LIT ROOM MOCK-UP (ONE POINTLIGHT2D), @6X CHARACTER LINE-UP, 48-TILE GALLERY", HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(0.8, 0.93, 1.0))
+		draw_string(font, Vector2(14, 23), "QUIETLOOM - INTERIOR TILES (16X16 SOURCE) + CHARACTERS: LIT ROOM MOCK-UP (ONE POINTLIGHT2D), @6X CHARACTER LINE-UP, 48-TILE GALLERY", HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(0.8, 0.93, 1.0))
 		# panels (opaque, on the unlit UI layer)
 		draw_rect(Rect2(806, 42, 782, 502), Color(0.075, 0.09, 0.13))
 		draw_rect(Rect2(12, 556, 830, 336), Color(0.075, 0.09, 0.13))
 		draw_rect(Rect2(850, 556, 738, 336), Color(0.075, 0.09, 0.13))
 		# room border + caption
 		draw_rect(Rect2(ROOM_ORIGIN.x - 2.0, ROOM_ORIGIN.y - 2.0, COLS * TILE * SCALE + 4.0, ROWS * TILE * SCALE + 4.0), Color(0.2, 0.26, 0.36), false, 2.0)
-		draw_string(font, Vector2(24, 549), "SHIP INTERIOR MOCK-UP: 24x15 TILES AT 4X - NORMAL-MAPPED TILE ATLAS + ADDITIVE EMISSIVE, ONE POINTLIGHT2D, DARK AMBIENT, HDR GLOW.  CHARACTERS AT 3X ON FOOT.", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, dim)
+		draw_string(font, Vector2(24, 549), "SHIP INTERIOR MOCK-UP: 24x15 WORLD TILES (16x16 SOURCE PIXELS EACH) AT 4X - NORMAL-MAPPED TILE ATLAS + ADDITIVE EMISSIVE, ONE POINTLIGHT2D, DARK AMBIENT, HDR GLOW.  CHARACTERS AT 3X ON FOOT.", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, dim)
 
 		# ---------------- character line-up @6x
 		draw_string(font, Vector2(818, 62), "CHARACTERS 12x12 @6X - FRAMES 0 (IDLE) / 1 / 2 (WALK)", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, accent)
@@ -185,32 +192,32 @@ class SheetUi extends Node2D:
 			draw_texture_rect(Art.icon(icon_name), Rect2(ix, iy, 48.0, 48.0), false)
 			draw_string(font, Vector2(ix - 2.0, iy + 66.0), icon_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, label)
 
-		# ---------------- tile gallery 12 cols x 4 rows @5x
-		draw_string(font, Vector2(22, 574), "ALL 48 INTERIOR TILES 8x8 @5X - FLOORS / WALLS / MACHINES / DOORS, HATCHES, DOCKS (H + V) / PROPS / UNKNOWN", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, accent)
+		# ---------------- tile gallery 12 cols x 4 rows, 16x16 source tiles @3x (48 px)
+		draw_string(font, Vector2(22, 574), "ALL 48 INTERIOR TILES 16x16 SOURCE @3X - FLOORS / WALLS / MACHINES / DOORS, HATCHES, DOCKS (H + V) / PROPS / UNKNOWN", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, accent)
 		for i in GALLERY_KEYS.size():
 			var key: String = GALLERY_KEYS[i]
 			var col2: int = i % 12
 			var row2: int = i / 12
 			var gx: float = 22.0 + float(col2) * 67.0
 			var gy: float = 586.0 + float(row2) * 74.0
-			draw_rect(Rect2(gx - 2.0, gy - 2.0, 44.0, 44.0), Color(0.11, 0.135, 0.19))
-			draw_texture_rect_region(Art.interior_tex(), Rect2(gx, gy, 40.0, 40.0), Art.interior_rect(key), Color(1, 1, 1, 1))
-			draw_string(font, Vector2(gx - 1.0, gy + 56.0), key, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, label)
+			draw_rect(Rect2(gx - 2.0, gy - 2.0, 52.0, 52.0), Color(0.11, 0.135, 0.19))
+			draw_texture_rect_region(Art.interior_tex(), Rect2(gx, gy, 48.0, 48.0), Art.interior_rect(key), Color(1, 1, 1, 1))
+			draw_string(font, Vector2(gx - 1.0, gy + 59.0), key, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, label)
 
 		# ---------------- notes panel
 		var nx: float = 864.0
 		var ny: float = 580.0
 		draw_string(font, Vector2(nx, ny), "ART API SERVED BY THE AUTOLOAD (src/core/art.gd)", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, accent)
 		var lines: Array[String] = [
-			"Art.interior_tex() -> CanvasTexture - shared 8x8 tile atlas (albedo + normal, 1 px padding)",
-			"Art.interior_rect(key) -> Rect2(8x8) - unknown key returns the neutral tile_unknown rect",
+			"Art.interior_tex() -> CanvasTexture - shared 16x16 tile atlas (albedo + normal, 1 px padding)",
+			"Art.interior_rect(key) -> Rect2(16x16) - unknown key returns the neutral tile_unknown rect",
 			"Art.interior_emissive(key) -> shared additive emissive atlas, or null when the tile is dark",
 			"Art.character_tex(kind, frame) -> shared 12x12 atlas (albedo + normal, 3 frames)",
 			"Art.character_rect(kind, frame) -> Rect2(12x12); unknown kind falls back to civilian",
 			"kinds: player, pirate, meridian, vael, korrun, swarm, civilian",
 			"emissive tiles (16): door_closed/open/locked _h/_v, dock_open _h/_v, prop_helm, prop_terminal,",
 			"prop_core, prop_bench, prop_counter, prop_turret, machine_2, machine_3",
-			"interior.png / interior_n.png / interior_e.png = 128x64, characters.png / characters_n.png = 128x64",
+			"interior.png / interior_n.png / interior_e.png = 128x128, characters.png / characters_n.png = 128x64",
 			"mipmaps on, lossless, deterministic bake: tools\\godot.cmd --headless --path . -s tools/bake_art.gd",
 		]
 		for i in lines.size():
@@ -222,7 +229,7 @@ class SheetUi extends Node2D:
 		draw_texture_rect_region(Art.interior_tex(), Rect2(lx, ly, 32.0, 32.0), Art.interior_rect("floor_cockpit"))
 		draw_rect(Rect2(lx + 50.0 - 2.0, ly - 2.0, 40.0, 40.0), Color(0.11, 0.135, 0.19))
 		draw_texture_rect_region(Art.character_tex("player", 0), Rect2(lx + 50.0, ly - 2.0, 36.0, 36.0), Art.character_rect("player", 0))
-		draw_string(font, Vector2(lx + 102.0, ly + 12.0), "IN-ROOM SCALE: 8x8 TILE @4X (32 PX) NEXT TO A 12x12 CHARACTER @3X (36 PX)", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, dim)
+		draw_string(font, Vector2(lx + 102.0, ly + 12.0), "IN-ROOM SCALE: 16x16 TILE @2X (32 PX) = ONE 8-UNIT WORLD TILE, NEXT TO A 12x12 CHARACTER @3X (36 PX)", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, dim)
 		draw_string(font, Vector2(lx + 102.0, ly + 28.0), "ROOMS: COCKPIT, REACTOR, QUARTERS, MEDBAY | CORRIDOR | AIRLOCK, CARGO, ENGINE, STATION + DOCK", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, dim)
 
 func _ready() -> void:

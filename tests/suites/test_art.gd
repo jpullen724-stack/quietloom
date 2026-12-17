@@ -311,14 +311,17 @@ func run(t: TestCtx) -> void:
 		return
 	var im: Dictionary = im_parsed
 	var imeta: Dictionary = im.get("_meta", {})
-	t.eq(int(imeta.get("cell", -1)), 8, "interior manifest cell is 8")
+	t.eq(int(imeta.get("cell", -1)), 16, "interior manifest cell is 16")
 	t.eq(int(imeta.get("padding", -1)), 1, "interior manifest padding is 1 px")
+	t.eq(Art.INTERIOR_TILE, 16, "Art.INTERIOR_TILE is 16 px per interior tile")
+	t.eq(Art.FALLBACK_INTERIOR_RECT, Rect2(0, 0, 16, 16), "Art fallback interior rect is 16x16")
 	var isz: Array = imeta.get("size", [0, 0])
 	t.eq(isz.size(), 2, "interior manifest has a 2-number atlas size")
 	if isz.size() != 2:
 		return
 	var interior_size := Vector2i(int(isz[0]), int(isz[1]))
 	t.ok(interior_size.x > 0 and interior_size.y > 0, "interior atlas size is positive")
+	t.eq(interior_size, Vector2i(128, 128), "16x16 interior tile atlas fits 128x128 (48 tiles + 1 px padding)")
 	t.eq(Art.interior_size, interior_size, "Art.interior_size matches interior manifest")
 	var ia_tex: Texture2D = load("res://assets/generated/interior.png")
 	var in_tex: Texture2D = load("res://assets/generated/interior_n.png")
@@ -342,8 +345,9 @@ func run(t: TestCtx) -> void:
 		t.ok(itex.diffuse_texture == ia_tex, "interior_tex shares interior.png as its diffuse texture")
 		t.ok(itex.normal_texture == in_tex, "interior_tex shares interior_n.png as its normal texture")
 		t.ok(Art.interior_tex() == itex, "interior_tex() returns the same shared atlas instance")
+	t.ok(ia_img.get_width() == 128 and ia_img.get_height() == 128 and Art.interior_rect("prop_core").size == Vector2(16, 16), "16x16 interior atlas is loaded with 16x16 rects")
 
-	# every required interior key: 8x8 rect inside the atlas, matching Art.interior_rect
+	# every required interior key: 16x16 rect inside the atlas, matching Art.interior_rect
 	var ireq: Array[String] = []
 	ireq.append_array(INTERIOR_FLOORS)
 	ireq.append_array(INTERIOR_WALLS)
@@ -365,7 +369,7 @@ func run(t: TestCtx) -> void:
 		if irr.size() != 4:
 			continue
 		var ir := Rect2(float(irr[0]), float(irr[1]), float(irr[2]), float(irr[3]))
-		t.eq(ir.size, Vector2(8, 8), "interior tile %s is 8x8" % ikey)
+		t.eq(ir.size, Vector2(16, 16), "interior tile %s is 16x16" % ikey)
 		t.eq(Art.interior_rect(ikey), ir, "Art.interior_rect(%s) matches manifest" % ikey)
 		t.ok(not i_seen.has(ir), "interior tile %s has a unique rect" % ikey)
 		i_seen[ir] = ikey
@@ -377,8 +381,8 @@ func run(t: TestCtx) -> void:
 		var gy: int = int(ir.position.y)
 		var min_a: float = 1.0
 		var max_a: float = 0.0
-		for sy in 8:
-			for sx in 8:
+		for sy in 16:
+			for sx in 16:
 				var pa: float = ia_img.get_pixel(gx + sx, gy + sy).a
 				min_a = minf(min_a, pa)
 				max_a = maxf(max_a, pa)
@@ -396,7 +400,7 @@ func run(t: TestCtx) -> void:
 	var unknown_key: String = str(imeta.get("unknown", "tile_unknown"))
 	t.ok(im.has(unknown_key), "interior manifest has the neutral unknown tile")
 	var u_rect: Rect2 = Art.interior_rect("definitely_not_an_interior_tile")
-	t.eq(u_rect.size, Vector2(8, 8), "unknown interior key returns an 8x8 rect")
+	t.eq(u_rect.size, Vector2(16, 16), "unknown interior key returns a 16x16 rect")
 	if im.has(unknown_key):
 		var urr: Array = im[unknown_key]
 		var u_expected := Rect2(float(urr[0]), float(urr[1]), float(urr[2]), float(urr[3]))
@@ -465,8 +469,8 @@ func run(t: TestCtx) -> void:
 		t.ok(ge != null and ge is CanvasTexture and (ge as CanvasTexture).diffuse_texture == ie_tex, "interior_emissive(%s) is the shared additive atlas" % gkey)
 		var gr: Rect2 = Art.interior_rect(gkey)
 		var has_glow: bool = false
-		for gy2 in 8:
-			for gx2 in 8:
+		for gy2 in 16:
+			for gx2 in 16:
 				if ie_img.get_pixel(int(gr.position.x) + gx2, int(gr.position.y) + gy2).a > 0.5:
 					has_glow = true
 					break
@@ -478,6 +482,8 @@ func run(t: TestCtx) -> void:
 		t.ok(not bool(iglow_meta.get(nkey, false)), "interior manifest marks %s as non-emissive" % nkey)
 		t.ok(Art.interior_emissive(nkey) == null, "interior_emissive(%s) is null" % nkey)
 	t.ok(Art.interior_emissive("no_such_tile") == null, "unknown tile interior_emissive returns null")
+	t.ok(Art.interior_has_emissive("prop_core") and (Art.interior_emissive("prop_core") as CanvasTexture).diffuse_texture == ie_tex, "interior emissive works for a glowing 16x16 tile (prop_core)")
+	t.ok(not Art.interior_has_emissive("floor_metal") and Art.interior_emissive("floor_metal") == null, "interior emissive stays off for a dark 16x16 tile (floor_metal)")
 
 	# door orientations: every _v tile is the _h tile rotated 90 degrees clockwise
 	for dbase2: String in DOOR_BASES:
@@ -487,9 +493,9 @@ func run(t: TestCtx) -> void:
 		var vr: Rect2 = Art.interior_rect(vk)
 		t.ok(hr != vr, "door pair %s has distinct _h and _v rects" % dbase2)
 		var rot_ok: bool = true
-		for vy in 8:
-			for vx in 8:
-				var hp: Color = ia_img.get_pixel(int(hr.position.x) + vy, int(hr.position.y) + (7 - vx))
+		for vy in 16:
+			for vx in 16:
+				var hp: Color = ia_img.get_pixel(int(hr.position.x) + vy, int(hr.position.y) + (15 - vx))
 				var vp: Color = ia_img.get_pixel(int(vr.position.x) + vx, int(vr.position.y) + vy)
 				if hp != vp:
 					rot_ok = false
@@ -678,8 +684,8 @@ func run(t: TestCtx) -> void:
 	var fb_int: CanvasTexture = Art.interior_tex()
 	t.ok(fb_int != null and fb_int.diffuse_texture != null and fb_int.diffuse_texture != ia_tex, "missing interior atlas returns a neutral fallback CanvasTexture")
 	if fb_int != null and fb_int.diffuse_texture != null:
-		t.eq(Vector2i(fb_int.diffuse_texture.get_width(), fb_int.diffuse_texture.get_height()), Vector2i(8, 8), "interior fallback canvas is 8x8")
-	t.eq(Art.interior_rect("floor_metal"), Rect2(0, 0, 8, 8), "missing interior atlas: interior_rect returns a neutral 8x8 rect")
+		t.eq(Vector2i(fb_int.diffuse_texture.get_width(), fb_int.diffuse_texture.get_height()), Vector2i(16, 16), "interior fallback canvas is 16x16")
+	t.eq(Art.interior_rect("floor_metal"), Rect2(0, 0, 16, 16), "missing interior atlas: interior_rect returns a neutral 16x16 rect")
 	t.ok(Art.interior_emissive("prop_core") == null, "missing interior atlas: interior_emissive returns null")
 	Art._interior_canvas = saved_int
 	Art._interior_emissive = saved_int_em
@@ -698,7 +704,7 @@ func run(t: TestCtx) -> void:
 	Art._char_canvas = saved_char
 	Art._char_rects = saved_char_rects
 	# restored state still serves the real atlases
-	t.ok(Art.interior_tex() == itex and Art.interior_rect("prop_core").size == Vector2(8, 8), "interior atlas state is intact after the fallback probe")
+	t.ok(Art.interior_tex() == itex and Art.interior_rect("prop_core").size == Vector2(16, 16), "interior atlas state is intact after the fallback probe")
 	t.ok(Art.character_tex("vael", 0) == ctex0 and Art.character_rect("swarm", 1).size == Vector2(12, 12), "character atlas state is intact after the fallback probe")
 
 	# ---------------------------------------------------------------- load performance
@@ -711,7 +717,7 @@ func run(t: TestCtx) -> void:
 	t.eq(Art.tex("fx_glow").get_width(), 64, "reload() restores texture sizes")
 	var ia_after: Texture2D = load("res://assets/generated/interior.png")
 	var ca_after: Texture2D = load("res://assets/generated/characters.png")
-	t.ok(Art.interior_tex() != null and Art.interior_tex().diffuse_texture == ia_after and Art.interior_rect("prop_core").size == Vector2(8, 8), "reload() restores the interior atlas and rects")
+	t.ok(Art.interior_tex() != null and Art.interior_tex().diffuse_texture == ia_after and Art.interior_rect("prop_core").size == Vector2(16, 16), "reload() restores the interior atlas and rects")
 	t.ok(Art.character_tex("vael", 0) != null and Art.character_tex("vael", 0).diffuse_texture == ca_after and Art.character_rect("swarm", 1).size == Vector2(12, 12), "reload() restores the character atlas and rects")
 	t.ok(Art.interior_emissive("prop_core") != null and Art.interior_emissive("floor_metal") == null, "reload() restores interior emissive flags")
 	# register survives nothing across reload; add a harmless probe again for any later suites
