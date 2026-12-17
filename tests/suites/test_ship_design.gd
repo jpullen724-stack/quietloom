@@ -624,6 +624,38 @@ func _part_def_count(d: ShipDesign) -> Dictionary:
 		out[def_id] = int(out.get(def_id, 0)) + 1
 	return out
 
+## True when two mirrored cell parts read as the same visual role: exact same part (handled by the
+## caller), same part category (structure/power/crew/weapons), or at least one is a signature
+## single-instance functional part (core, drive, dock, airlock, sensor, weapon) that pairs with a
+## mirrored structural/role filler (e.g. the Pathfinder's fixed ventral airlock cap).
+func _same_visual_role(a: String, b: String) -> bool:
+	var da: Dictionary = DB.part(a)
+	var db: Dictionary = DB.part(b)
+	var ca := str(da.get("cat", ""))
+	var cb := str(db.get("cat", ""))
+	if ca == cb or ca == "structure" or cb == "structure":
+		return true
+	return _is_signature_part(a, da) or _is_signature_part(b, db)
+
+func _is_signature_part(def_id: String, def: Dictionary) -> bool:
+	var walkable := str(def.get("interior", "solid")) != "solid"
+	return (def.has("core") or def.has("weapon") or bool(def.get("dock", false))
+		or bool(def.get("airlock", false)) or float(def.get("sensor", 0.0)) > 0.0
+		or def.has("warp_range") or def_id == "cruise_drive" or walkable)
+
+## Longest contiguous horizontal run of occupied cells on row y.
+func _longest_row_run(d: ShipDesign, y: int) -> int:
+	var b := d.bounds()
+	var best := 0
+	var run := 0
+	for x in range(b.position.x, b.end.x):
+		if d.part_at(Vector2i(x, y)) != 0:
+			run += 1
+			best = maxi(best, run)
+		else:
+			run = 0
+	return best
+
 func _core_room_reachable(inter: ShipInterior, core_room: int) -> Array:
 	var reached: Dictionary = {}
 	if core_room < 0 or not inter.rooms.has(core_room):
@@ -663,10 +695,10 @@ func _test_mobile_defaults(t: TestCtx) -> void:
 	}
 	var min_rcs: Dictionary = {
 		"starter_ship": 2,
-		"pathfinder_ship": 4,
+		"pathfinder_ship": 6,
 		"starter_drone": 2,
-		"gunship": 7,
-		"hauler": 2,
+		"gunship": 8,
+		"hauler": 4,
 		"mothership": 8,
 	}
 	var min_rooms: Dictionary = {
@@ -734,21 +766,83 @@ func _test_mobile_defaults(t: TestCtx) -> void:
 		t.ok(natural_right >= Vessel.MANEUVER_LATERAL_FRACTION * main_total - 0.001,
 			"%s right strafe is real part thrust (%0.f >= %.0f)" % [nm, natural_right, Vessel.MANEUVER_LATERAL_FRACTION * main_total])
 
-		# RCS quads sit balanced above/below the hull centreline (top/bottom symmetry, <=1 skew).
+		# RCS quads sit balanced above/below the hull centreline: strict top == bottom count and
+		# every quad has a mirrored RCS partner across the bounds middle row.
 		var bounds := d.bounds()
+		var mid2 := bounds.position.y * 2 + bounds.size.y - 1
 		var mid_y := float(bounds.position.y) + float(bounds.size.y) * 0.5
 		var top_n := 0
 		var bottom_n := 0
+		var center_n := 0
+		var rcs_mirrored := 0
 		for uid_v2: Variant in d.parts:
 			var pd2: Dictionary = d.parts[uid_v2]
 			if str(pd2.get("def", "")) != "rcs":
 				continue
-			var cy := float((pd2.get("cell", Vector2i.ZERO) as Vector2i).y) + 0.5
+			var rcell: Vector2i = pd2.get("cell", Vector2i.ZERO)
+			var cy := float(rcell.y) + 0.5
 			if cy < mid_y:
 				top_n += 1
 			elif cy > mid_y:
 				bottom_n += 1
-		t.ok(absi(top_n - bottom_n) <= 1, "%s RCS quads are balanced top/bottom (%d/%d)" % [nm, top_n, bottom_n])
+			else:
+				center_n += 1
+			var mirror_uid := d.part_at(Vector2i(rcell.x, mid2 - rcell.y))
+			if mirror_uid != 0 and str(d.get_part(mirror_uid).get("def", "")) == "rcs":
+				rcs_mirrored += 1
+		t.eq(top_n, bottom_n, "%s RCS quads are balanced top/bottom exactly (%d/%d)" % [nm, top_n, bottom_n])
+		t.eq(center_n, 0, "%s RCS quads all sit above or below the centreline" % nm)
+		t.eq(top_n + bottom_n, rcs_n, "%s RCS top/bottom count covers every quad (%d of %d)" % [nm, top_n + bottom_n, rcs_n])
+		t.eq(rcs_mirrored, rcs_n, "%s every RCS quad has a mirrored RCS partner (%d/%d)" % [nm, rcs_mirrored, rcs_n])
+
+		# Longitudinal silhouette symmetry: every occupied cell's mirror across the bounds middle
+		# row is occupied. Mirror of row y is (2 * min_y + height - 1 - y).
+		var asym: Array[String] = []
+		var lone: Array[String] = []
+		var role_bad: Array[String] = []
+		for y in range(bounds.position.y, bounds.end.y):
+			for x in range(bounds.position.x, bounds.end.x):
+				var cell := Vector2i(x, y)
+				if d.part_at(cell) == 0:
+					continue
+				if (d.part_at(Vector2i(x + 1, y)) == 0 and d.part_at(Vector2i(x - 1, y)) == 0
+						and d.part_at(Vector2i(x, y + 1)) == 0 and d.part_at(Vector2i(x, y - 1)) == 0):
+					lone.append("(%d,%d)" % [x, y])
+				var my := mid2 - y
+				var muid := d.part_at(Vector2i(x, my))
+				if muid == 0:
+					asym.append("(%d,%d)" % [x, y])
+		t.eq(asym.size(), 0, "%s hull silhouette is longitudinally symmetric (%s)" % [nm, str(asym.slice(0, 8))])
+		t.eq(lone.size(), 0, "%s has no isolated single-cell protrusions (%s)" % [nm, str(lone.slice(0, 8))])
+		for y in range(bounds.position.y, bounds.end.y):
+			var my2 := mid2 - y
+			if my2 <= y:
+				continue
+			for x in range(bounds.position.x, bounds.end.x):
+				var auid := d.part_at(Vector2i(x, y))
+				var buid := d.part_at(Vector2i(x, my2))
+				if auid == 0 or buid == 0:
+					continue
+				var adef := str(d.get_part(auid).get("def", ""))
+				var bdef := str(d.get_part(buid).get("def", ""))
+				if adef == bdef or _same_visual_role(adef, bdef):
+					continue
+				role_bad.append("(%d,%d):%s/%s" % [x, y, adef, bdef])
+		t.eq(role_bad.size(), 0, "%s mirrored cells are matched by part or role family (%s)" % [nm, str(role_bad.slice(0, 8))])
+
+		# Spine quality: one connected hull piece and a continuous centreline spine run across the
+		# middle row (odd height) or the two middle rows (even height), allowing one nose gap for
+		# docking clearance.
+		t.eq(d.connected_groups().size(), 1, "%s hull is a single connected structure" % nm)
+		var spine_rows: Array[int] = []
+		if bounds.size.y % 2 == 1:
+			spine_rows.append(bounds.position.y + bounds.size.y / 2)
+		else:
+			spine_rows.append(bounds.position.y + bounds.size.y / 2 - 1)
+			spine_rows.append(bounds.position.y + bounds.size.y / 2)
+		for srow in spine_rows:
+			var run := _longest_row_run(d, srow)
+			t.ok(run >= bounds.size.x - 1, "%s centre spine row %d runs continuously across the hull (%d of %d)" % [nm, srow, run, bounds.size.x])
 
 		# Power: every mobile default is self-powered; only the tiny legacy battery-backed
 		# starter may draw slightly above generation, and it carries a battery for it.
@@ -824,6 +918,14 @@ func _test_mobile_defaults(t: TestCtx) -> void:
 	var pf_gun := pf.part_at(Vector2i(13, 4))
 	t.eq(str(pf.get_part(pf_gun).get("def", "")), "wpn_pulse", "Pathfinder keeps pulse laser at (13,4)")
 	t.eq(str(pf.get_part(pf_gun).get("key", "")), "part_1", "Pathfinder pulse laser stays bound to part_1")
+	# Symmetric silhouette around the fixed ventral airlock/clamp: matched top-row caps at y=2 and
+	# clear docking/hatch approach cells above/below them.
+	t.ne(pf.part_at(Vector2i(3, 2)), 0, "Pathfinder top-row cap at (3,2) mirrors the airlock row")
+	t.ne(pf.part_at(Vector2i(8, 2)), 0, "Pathfinder top-row cap at (8,2) mirrors the clamp row")
+	t.eq(pf.part_at(Vector2i(3, 1)), 0, "Pathfinder keeps (3,1) clear above the airlock cap")
+	t.eq(pf.part_at(Vector2i(8, 1)), 0, "Pathfinder keeps (8,1) clear above the clamp cap")
+	t.eq(pf.part_at(Vector2i(3, 7)), 0, "Pathfinder keeps (3,7) clear in front of the airlock hatch")
+	t.eq(pf.part_at(Vector2i(8, 7)), 0, "Pathfinder keeps (8,7) clear in front of the docking clamp")
 
 	var st_ship := ExampleDesigns.starter_ship()
 	t.eq(st_ship.bounds(), Rect2i(0, 0, 7, 3), "starter keeps its 7x3 bounds (camera radius)")
@@ -834,6 +936,15 @@ func _test_mobile_defaults(t: TestCtx) -> void:
 	t.eq(str(st_ship.get_part(st_ship.part_at(Vector2i(6, 0))).get("def", "")), "sensor", "starter sensor stays at (6,0)")
 	t.eq(str(st_ship.get_part(st_ship.part_at(Vector2i(3, 1))).get("def", "")), "cockpit", "starter cockpit stays at (3,1)")
 	t.eq(str(st_ship.get_part(st_ship.part_at(Vector2i(2, 0))).get("def", "")), "battery", "starter keeps its battery at (2,0)")
+	# Starter mirrored pods: rear radiators/RCS, hull and cargo pairs around the centre row.
+	t.eq(str(st_ship.get_part(st_ship.part_at(Vector2i(0, 0))).get("def", "")), str(st_ship.get_part(st_ship.part_at(Vector2i(0, 2))).get("def", "")), "starter radiator pair matches")
+	t.eq(str(st_ship.get_part(st_ship.part_at(Vector2i(1, 0))).get("def", "")), "rcs", "starter RCS pair at (1,0)")
+	t.eq(str(st_ship.get_part(st_ship.part_at(Vector2i(1, 2))).get("def", "")), "rcs", "starter RCS pair at (1,2)")
+	t.eq(str(st_ship.get_part(st_ship.part_at(Vector2i(2, 0))).get("def", "")), "battery", "starter battery pair top")
+	t.eq(str(st_ship.get_part(st_ship.part_at(Vector2i(2, 2))).get("def", "")), "battery", "starter battery pair bottom")
+	t.eq(str(st_ship.get_part(st_ship.part_at(Vector2i(3, 0))).get("def", "")), "hull", "starter keeps the corridor hull at (3,0)")
+	t.eq(str(st_ship.get_part(st_ship.part_at(Vector2i(4, 0))).get("def", "")), "solar", "starter keeps the wall solar at (4,0)")
+	t.eq(str(st_ship.get_part(st_ship.part_at(Vector2i(4, 2))).get("def", "")), "cargo_s", "starter keeps its cargo hold at (4,2)")
 
 	# Station stays an immobile orbital hub with its south-rim docking ports; wreck stays broken.
 	var station_d := ExampleDesigns.station()
