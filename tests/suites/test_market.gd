@@ -431,7 +431,7 @@ func _test_main_integration(t: TestCtx) -> void:
 	player.vessel.docked_to = st
 	t.ok(player._docked_station() == st, "docked station detected through Boarding.linked_vessels")
 	t.eq(player.prompt_text(), "F: Station services", "docked to a station the pilot prompt opens station services")
-	t.eq(player.prompt_secondary_text(), "Hold F: Undock   |   V: Walk ship", "docked to a station secondary prompt offers undock and walking the ship")
+	t.eq(player.prompt_secondary_text(), "Hold U: Undock   |   V: Walk ship", "docked to a station secondary prompt offers undock on U and walking the ship on V")
 	rep.set_rep("meridian", -500)
 	t.eq(bool(player._station_access(st).get("dock_allowed", true)), false, "player sees hostile station access denied")
 	player.vessel.docked_to = old_docked_to

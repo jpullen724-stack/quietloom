@@ -18,6 +18,7 @@ signal docked(vessel, target)
 signal undocked(vessel)
 signal dock_aborted(vessel)
 
+const DockVisualScript := preload("res://src/ship/dock_visual.gd")
 const REACH_PX := 120.0
 const TOL_DEG := 35.0
 ## Assisted docking fallback: a clamp already close to the target hull (any orientation) can be
@@ -35,6 +36,9 @@ var dock_cand: Dictionary = {}
 
 var candidate_vessel: Vessel = null
 var candidate: Dictionary = {}
+
+## Procedural world-space collar/gangway between every active dock pair (null until needed).
+var dock_visual: DockVisualScript = null
 
 var _vessel: Vessel = null
 var _from_xf: Transform2D = Transform2D.IDENTITY
@@ -119,6 +123,11 @@ func find_candidate(pv: Vessel) -> Dictionary:
 		if not (cand_v is Dictionary):
 			continue
 		var cand: Dictionary = cand_v
+		# Never latch onto a solid machine cell (sensor mast, turret, solar wing, armor...): no walkable
+		# interior or dock door could open there, stranding the player outside. Fall back to the loose
+		# search over walkable exterior cells instead.
+		if bool(cand.get("ok", false)) and not _candidate_target_walkable(t, cand):
+			cand = {}
 		if not bool(cand.get("ok", false)):
 			# Vessel.dock_candidate() only accepts mouths that are already at (or slightly past)
 			# the flush pose, so approaches from further out are matched here with the same
@@ -148,6 +157,29 @@ func _assist_dock_target(t: Vessel) -> bool:
 		return true
 	return t.team == C.TEAM_PLAYER or t.team == C.TEAM_NEUTRAL or t.team == C.TEAM_MERIDIAN
 
+## True when part definition `def_id` has a walkable interior (not a solid machine).
+func _def_interior_walkable(def_id: String) -> bool:
+	var def: Dictionary = DB.parts.get(def_id, {})
+	if def.is_empty():
+		return false
+	var it := str(def.get("interior", "solid"))
+	return it != "" and it != "solid"
+
+func _cell_interior_walkable(v: Vessel, cell: Vector2i) -> bool:
+	if v == null or not is_instance_valid(v) or v.design == null:
+		return false
+	var uid: int = v.design.part_at(cell)
+	if uid == 0:
+		return false
+	var p: Dictionary = v.design.parts.get(uid, {})
+	return _def_interior_walkable(str(p.get("def", "")))
+
+func _candidate_target_walkable(t: Vessel, cand: Dictionary) -> bool:
+	var cell_v: Variant = cand.get("cell", null)
+	if not (cell_v is Vector2i):
+		return false
+	return _cell_interior_walkable(t, cell_v as Vector2i)
+
 ## Fallback guided-dock search: a clamp whose mouth is within REACH_PX of a target hull cell
 ## centre and which faces that cell's open exterior face within TOL_DEG degrees. Returns the same
 ## dictionary shape as Vessel.dock_candidate() (ok / clamp_uid / cell / side / dist / angle / pose).
@@ -166,6 +198,9 @@ func _loose_candidate(pv: Vessel, target: Vessel, reach_px: float = REACH_PX, to
 	var target_cells: Array = []
 	for t_uid_v: Variant in target.design.parts.keys():
 		var t_uid: int = int(t_uid_v)
+		var t_part: Dictionary = target.design.parts[t_uid_v]
+		if not _def_interior_walkable(str(t_part.get("def", ""))):
+			continue
 		for c: Vector2i in target.design.part_cells(t_uid):
 			target_cells.append(c)
 	if target_cells.is_empty():
@@ -252,12 +287,16 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	Ev.off("vessel_undocked", _on_vessel_link_broken)
+	if dock_visual != null and is_instance_valid(dock_visual):
+		dock_visual.queue_free()
+	dock_visual = null
 
 func _on_vessel_link_broken(d: Dictionary) -> void:
 	for key: String in ["leader", "vessel"]:
 		var vv: Variant = d.get(key, null)
-		if vv is Vessel and is_instance_valid(vv):
+		if vv != null and is_instance_valid(vv) and vv is Vessel:
 			_cleanup_if_unlinked(vv as Vessel)
+	_sync_dock_visual()
 
 func _cleanup_if_unlinked(v: Vessel) -> void:
 	if v == null or not is_instance_valid(v) or v.is_queued_for_deletion():
@@ -270,7 +309,82 @@ func _cleanup_if_unlinked(v: Vessel) -> void:
 		inter.hatches_enabled = false
 	v.interior_visible = false
 
+# --- dock connection visual ---------------------------------------------------------------------
+
+func _ensure_dock_visual() -> DockVisualScript:
+	if dock_visual != null and is_instance_valid(dock_visual) and dock_visual.get_parent() == Game.world:
+		return dock_visual
+	if dock_visual != null and is_instance_valid(dock_visual):
+		dock_visual.queue_free()
+	dock_visual = null
+	if Game.world == null or not is_instance_valid(Game.world):
+		return null
+	dock_visual = DockVisualScript.new()
+	dock_visual.name = "DockVisual"
+	dock_visual.z_index = 4
+	Game.world.add_child(dock_visual)
+	return dock_visual
+
+## Reconciles the world-space dock collars with the live dock links. Cheap when nothing changed.
+func _sync_dock_visual() -> void:
+	var entries: Array = []
+	if player != null and is_instance_valid(player):
+		var pv: Vessel = player.vessel
+		if pv != null and is_instance_valid(pv) and not pv.is_queued_for_deletion() and is_docked(pv):
+			for lv: Vessel in linked_vessels(pv, true):
+				if lv == null or not is_instance_valid(lv) or lv.docked_to != null:
+					continue
+				for t_v: Vessel in lv._docked_targets:
+					if t_v == null or not is_instance_valid(t_v) or t_v == lv or t_v.docked_to != lv:
+						continue
+					if t_v.is_queued_for_deletion() or t_v.design == null or lv.design == null:
+						continue
+					var cell: Vector2i = t_v._dock_target_cell
+					var side: int = t_v._dock_side & 3
+					var side_dir: Vector2 = C.facing(side)
+					var cell_centre := Vector2((float(cell.x) + 0.5) * float(C.PART), (float(cell.y) + 0.5) * float(C.PART))
+					var seam_pos: Vector2 = t_v.to_global(cell_centre + side_dir * (float(C.PART) * 0.5))
+					var outward: Vector2 = t_v.global_transform.basis_xform(side_dir).normalized()
+					var key := "%d:%d:%d:%d:%d:%d" % [lv.get_instance_id(), t_v.get_instance_id(), int(t_v._dock_clamp_uid), cell.x, cell.y, side]
+					entries.append({
+						"key": key,
+						"pos": seam_pos,
+						"rot": (-outward).angle(),
+						"station": Inventory.is_station(t_v),
+					})
+	if dock_visual != null and not is_instance_valid(dock_visual):
+		dock_visual = null
+	if entries.is_empty():
+		if dock_visual != null:
+			dock_visual.sync([])
+			dock_visual.queue_free()
+			dock_visual = null
+		return
+	if dock_visual != null and dock_visual.get_parent() != Game.world:
+		dock_visual.queue_free()
+		dock_visual = null
+	var dv := _ensure_dock_visual()
+	if dv != null:
+		dv.sync(entries)
+
+## Number of active dock connection collars (0 when undocked).
+func dock_visual_count() -> int:
+	if dock_visual == null or not is_instance_valid(dock_visual):
+		return 0
+	return dock_visual.link_count()
+
+## World positions of the active dock seam collars (for tests / camera framing helpers).
+func dock_visual_positions() -> Array[Vector2]:
+	if dock_visual == null or not is_instance_valid(dock_visual):
+		return []
+	return dock_visual.link_positions()
+
+## True while the dock collar layer node exists in the current world (false before docking).
+func has_dock_visual_node() -> bool:
+	return dock_visual != null and is_instance_valid(dock_visual)
+
 func _physics_process(delta: float) -> void:
+	_sync_dock_visual()
 	if docking:
 		_tick_dock(delta)
 		return
@@ -422,6 +536,7 @@ func _complete_dock(pv: Vessel, target: Vessel) -> void:
 	target_vessel = null
 	_vessel = null
 	_clear_candidate()
+	_sync_dock_visual()
 	Sfx.play_at("dock", pv.global_position)
 	Ev.emit("docked", {"vessel": pv, "target": target})
 	docked.emit(pv, target)
@@ -508,6 +623,7 @@ func undock_now(pv: Vessel) -> bool:
 	pv.undock()
 	_clear_candidate()
 	_restore_freeze_safe(pv)
+	_sync_dock_visual()
 	Sfx.play_at("undock", pv.global_position)
 	Ev.emit("undocked", {"vessel": pv})
 	undocked.emit(pv)
@@ -541,3 +657,4 @@ func detach_and_cleanup(pv: Vessel) -> void:
 		pv.undock()
 	if candidate_vessel == pv:
 		_clear_candidate()
+	_sync_dock_visual()

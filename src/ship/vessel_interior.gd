@@ -1533,6 +1533,17 @@ func _is_vessel_docked() -> bool:
 		return true
 	return false
 
+## True when `dr` is a built-in exterior dock door opened for an active clamp link (tracked in
+## `_dynamic_docks` by `open_dock_door`). Dynamic cut dock doors are handled separately.
+func _is_linked_dock_door(dr: Door) -> bool:
+	for key_v: Variant in _dynamic_docks.keys():
+		if bool(_dynamic_cut.get(key_v, false)):
+			continue
+		var dv: Variant = _dynamic_docks.get(key_v, null)
+		if dv == dr:
+			return true
+	return false
+
 func _recount_doors() -> void:
 	_open_auto_count = 0
 	_open_gated_count = 0
@@ -1897,6 +1908,14 @@ func _update_doors(delta: float) -> void:
 				_auto_timers.erase(dr.id)
 				if dr.open:
 					_force_close_door(dr)
+				continue
+			# A dock door that belongs to an active clamp link stays open for as long as the pair
+			# is docked: the player (or crew) may be on the other side of the tube, so it must
+			# never auto-close and strand them outside the door they just walked through.
+			if _is_linked_dock_door(dr):
+				_auto_timers.erase(dr.id)
+				if not dr.open:
+					_force_open_door(dr, true)
 				continue
 			if dr.locked:
 				continue
@@ -2420,8 +2439,12 @@ func resolve_circle(local_pos: Vector2, radius: float, open_rects: Array = []) -
 		for ty in range(min_ty, max_ty + 1):
 			for tx in range(min_tx, max_tx + 1):
 				var t := Vector2i(tx, ty)
+				var idx_t := _idx(t)
 				var blocked := _blocks_circle(t)
-				if blocked and has_open and _idx(t) < 0:
+				# Open dock-door regions may also cover empty cells inside our own bounding grid
+				# (e.g. the clamp mouth cell when another part extends the hull bounds beside it):
+				# such tiles have no part (tile_id 0) and must stay passable while crossing.
+				if blocked and has_open and (idx_t < 0 or int(_tiles[idx_t]) == 0):
 					var tc := Vector2((float(tx) + 0.5) * ts, (float(ty) + 0.5) * ts)
 					for or_v: Variant in open_rects:
 						if (or_v as Rect2).has_point(tc):
