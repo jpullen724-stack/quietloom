@@ -793,7 +793,13 @@ func _draw_hint() -> void:
 	if on_foot:
 		var ofp_hint := _onfoot_player()
 		var surface_hint: bool = ofp_hint != null and ofp_hint.is_surface_outside()
+		var eva_hint: bool = ofp_hint != null and ch_is_eva(ofp_hint)
 		var wasd: String = Keys.label("move_up") + Keys.label("move_left") + Keys.label("move_down") + Keys.label("move_right")
+		if eva_hint:
+			_hint_line(x, y, [[wasd, "drift"], [Keys.label("sprint"), "boost"], [Keys.label("sneak"), "brake"]], key_col, d_col)
+			y += HINT_LINE_H
+			_hint_line(x, y, [[Keys.label("interact"), "re-enter at hatch"], [Keys.label("inventory"), "inventory"], ["Esc", "pause"]], key_col, d_col)
+			return
 		_hint_line(x, y, [[wasd, "move"], [Keys.label("sprint"), "sprint"], [Keys.label("sneak"), "sneak"]], key_col, d_col)
 		y += HINT_LINE_H
 		if surface_hint:
@@ -1181,6 +1187,7 @@ func _draw_radar(v: Vessel, tgt: Vessel) -> void:
 
 func _draw_onfoot_status(ofp: OnFootPlayer) -> void:
 	var surface: bool = ch_is_surface(ofp)
+	var eva: bool = ch_is_eva(ofp)
 	var panel_h: float = OF_STATUS_H + (30.0 if surface else 0.0)
 	var rect := Rect2(MARGIN, size.y - MARGIN - panel_h, OF_PANEL_W, panel_h)
 	draw_style_box(_panel_style, rect)
@@ -1189,9 +1196,14 @@ func _draw_onfoot_status(ofp: OnFootPlayer) -> void:
 	var w := rect.size.x - 32.0
 	var y := rect.position.y
 	var ch: Character = ofp.character if (ofp.character != null and is_instance_valid(ofp.character)) else null
-	_text_left(Vector2(x, y + 26.0), "ON FOOT  ·  SURFACE" if surface else "ON FOOT", 16, UiTheme.AMBER)
+	var header := "ON FOOT"
+	if eva:
+		header = "ON FOOT  ·  EVA"
+	elif surface:
+		header = "ON FOOT  ·  SURFACE"
+	_text_left(Vector2(x, y + 26.0), header, 16, UiTheme.AMBER)
 	var env: Dictionary = ch.environment() if ch != null else {}
-	var vacuum: bool = ch != null and float(env.get("pressure", 1.0)) < 0.1 and not surface
+	var vacuum: bool = ch != null and float(env.get("pressure", 1.0)) < 0.1 and not surface and not eva
 	var right_txt := "SUIT SEALED"
 	var right_col := UiTheme.TEXT_DIM
 	if surface:
@@ -1201,6 +1213,14 @@ func _draw_onfoot_status(ofp: OnFootPlayer) -> void:
 			right_col = Color(UiTheme.AMBER.r, UiTheme.AMBER.g, UiTheme.AMBER.b, pulse) if right_txt.find("HAZARD") >= 0 else Color(UiTheme.RED.r, UiTheme.RED.g, UiTheme.RED.b, pulse)
 		else:
 			right_col = UiTheme.TEAL_SOFT
+	elif eva:
+		if Game.is_creative():
+			right_txt = "VACUUM  ·  SUIT O2 STABLE"
+			right_col = UiTheme.TEAL_SOFT
+		else:
+			var pulse_e: float = 0.55 + 0.45 * sin(_time * 9.0)
+			right_txt = "VACUUM  ·  O2 DRAINING"
+			right_col = Color(UiTheme.RED.r, UiTheme.RED.g, UiTheme.RED.b, pulse_e)
 	elif vacuum:
 		var pulse2: float = 0.55 + 0.45 * sin(_time * 9.0)
 		right_txt = "VACUUM  ·  O2 DRAINING"
@@ -1286,12 +1306,20 @@ func _draw_onfoot_status(ofp: OnFootPlayer) -> void:
 		if cx <= x + 1.0:
 			var vessel: Vessel = ch.vessel
 			var ship_name := "SURFACE" if surface else "ON FOOT"
-			if vessel != null and is_instance_valid(vessel) and vessel.design != null and vessel.design.name != "":
+			if eva:
+				ship_name = "EVA  ·  SPACEWALK"
+				var ev_v: Vessel = ofp.eva_vessel
+				if ev_v != null and is_instance_valid(ev_v) and ev_v.design != null and ev_v.design.name != "":
+					ship_name = ev_v.design.name.to_upper() + "  ·  EVA"
+			elif vessel != null and is_instance_valid(vessel) and vessel.design != null and vessel.design.name != "":
 				ship_name = vessel.design.name.to_upper()
 			_text_left(Vector2(cx, chip_y), ship_name.substr(0, 30), 12, UiTheme.TEXT_FAINT)
 
+func ch_is_eva(ofp: OnFootPlayer) -> bool:
+	return ofp != null and is_instance_valid(ofp) and ofp.is_eva_outside()
+
 func ch_is_surface(ofp: OnFootPlayer) -> bool:
-	return ofp.character != null and is_instance_valid(ofp.character) and ofp.character.vessel == null
+	return ofp.character != null and is_instance_valid(ofp.character) and ofp.character.vessel == null and not ch_is_eva(ofp)
 
 func _base_manager() -> BaseManager:
 	if Game.has_meta("bases"):

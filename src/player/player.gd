@@ -217,7 +217,7 @@ func _on_screen_closed(d: Dictionary) -> void:
 			var restore: int = _pre_menu_state
 			if restore != State.ON_FOOT and restore != State.PILOT and restore != State.LANDED:
 				restore = State.PILOT
-			if restore == State.ON_FOOT and (character == null or not is_instance_valid(character) or not character.alive or character.vessel == null):
+			if restore == State.ON_FOOT and (character == null or not is_instance_valid(character) or not character.alive or (character.vessel == null and not (onfoot != null and is_instance_valid(onfoot) and onfoot.is_eva_outside()))):
 				restore = State.PILOT
 			if restore == State.LANDED and (not _vessel_valid() or _landed_vessel != vessel or _landed_planet == null or not is_instance_valid(_landed_planet)):
 				restore = State.PILOT
@@ -237,7 +237,7 @@ func _on_screen_closed(d: Dictionary) -> void:
 		_map_block_frame = Engine.get_physics_frames() + 2
 		if state == State.MENU:
 			var restore := _pre_menu_state
-			if restore == State.ON_FOOT and (character == null or not is_instance_valid(character) or not character.alive or character.vessel == null):
+			if restore == State.ON_FOOT and (character == null or not is_instance_valid(character) or not character.alive or (character.vessel == null and not (onfoot != null and is_instance_valid(onfoot) and onfoot.is_eva_outside()))):
 				restore = State.PILOT
 			if restore != State.ON_FOOT:
 				restore = State.PILOT
@@ -825,7 +825,8 @@ func _on_vessel_destroyed(d: Dictionary) -> void:
 	if boarding != null and is_instance_valid(boarding):
 		boarding.abort_dock()
 	if state == State.ON_FOOT:
-		if character == null or not is_instance_valid(character) or character.vessel == v:
+		var tethered_eva: bool = onfoot != null and is_instance_valid(onfoot) and onfoot.eva_vessel == v
+		if character == null or not is_instance_valid(character) or character.vessel == v or tethered_eva:
 			_die("ship destroyed")
 		else:
 			_pilot_visible.erase(v)
