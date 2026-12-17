@@ -2,7 +2,9 @@ class_name InteriorView
 extends Node2D
 ## Cut-away interior renderer: child of a Vessel, visible only while `vessel.interior_visible`.
 ## Draws the interior over the hull in chunks of 32x32 tiles, each chunk a separate CanvasItem with
-## its own _draw() so Godot culls off-screen chunks and only changed chunks redraw.
+## its own _draw() so Godot culls off-screen chunks and only changed chunks redraw. Each 8-world-unit
+## tile (C.ITILE) maps a 16x16 source rect from Art.interior_rect() (Art.interior_tex() is a
+## normal-mapped CanvasTexture) with nearest sampling so the extra source detail stays crisp.
 
 const CHUNK_TILES := 32
 const DOOR_ANIM_TIME := 0.15

@@ -12,8 +12,8 @@ extends Node
 ##   Art.icon(name) -> Texture2D                 16x16 UI icon (looks up "icon:" + name)
 ##   Art.fx(name) -> Texture2D                   shorthand for tex("fx_" + name)
 ##   Art.paint_color(i) -> Color                 hull paint palette (8 colours, index wraps)
-##   Art.interior_tex() -> CanvasTexture         shared 8x8 interior tile atlas (albedo + normal)
-##   Art.interior_rect(key) -> Rect2             8x8 region of an interior tile key in atlas px
+##   Art.interior_tex() -> CanvasTexture         shared 16x16 interior tile atlas (albedo + normal)
+##   Art.interior_rect(key) -> Rect2             16x16 region of an interior tile key in atlas px
 ##   Art.character_tex(kind, frame) -> CanvasTexture  shared 12x12 character atlas (albedo + normal)
 ##   Art.character_rect(kind, frame) -> Rect2    12x12 region of a character frame (unknown kind ->
 ##                                               "civilian"; frame wraps over the 3 baked frames)
@@ -29,7 +29,8 @@ extends Node
 ## `Art.part_emissive(id, rot)` is non-null. Four rotations are baked, so rot 0..3 never needs
 ## runtime rotation.
 ##
-## Interior drawing: each 8x8 px tile is `Art.interior_rect(key)` inside `Art.interior_tex()`, e.g.
+## Interior drawing: each baked tile is 16x16 px (`INTERIOR_TILE`) and is `Art.interior_rect(key)`
+## inside `Art.interior_tex()`, drawn into an 8x8 world-unit cell (C.ITILE) with nearest sampling:
 ## `draw_texture_rect_region(Art.interior_tex(), Rect2(tx * 8, ty * 8, 8, 8), Art.interior_rect(key), tint)`.
 ## Characters: `Art.character_rect(kind, frame)` inside `Art.character_tex(kind, frame)` (12x12).
 
@@ -40,12 +41,12 @@ const CHARACTER_MANIFEST := "res://assets/generated/characters_atlas.json"
 const ICON_MANIFEST := "res://assets/generated/icons/icons.json"
 const ICON_PREFIX := "icon:"
 const FALLBACK_RECT := Rect2(0, 0, 32, 32)
-const INTERIOR_TILE := 8
+const INTERIOR_TILE := 16
 const CHARACTER_CELL := 12
 const CHARACTER_FRAMES := 3
 const UNKNOWN_CHARACTER := "civilian"
 const UNKNOWN_TILE := "tile_unknown"
-const FALLBACK_INTERIOR_RECT := Rect2(0, 0, 8, 8)
+const FALLBACK_INTERIOR_RECT := Rect2(0, 0, 16, 16)
 const FALLBACK_CHARACTER_RECT := Rect2(0, 0, 12, 12)
 
 ## Large 4K painted backdrops are loaded lazily on first use so startup stays fast (the 4K PNGs
@@ -96,7 +97,7 @@ var load_ms: float = 0.0
 
 var _interior_canvas: CanvasTexture = null
 var _interior_emissive: CanvasTexture = null
-var _interior_rects: Dictionary = {}     # tile key -> Rect2 (8x8)
+var _interior_rects: Dictionary = {}     # tile key -> Rect2 (16x16)
 var _interior_glow: Dictionary = {}      # tile key -> bool (has emissive pixels)
 var _interior_unknown_rect: Rect2 = FALLBACK_INTERIOR_RECT
 var _char_canvas: CanvasTexture = null
@@ -174,15 +175,15 @@ func part_emissive(def_id: String, _rot: int) -> Texture2D:
 		return _emissive_canvas
 	return null
 
-## Shared interior tile atlas (albedo + normal, 8x8 tiles, 1 px padding). Never null: a neutral
-## 8x8 checker canvas is returned when the baked atlas is missing.
+## Shared interior tile atlas (albedo + normal, 16x16 tiles, 1 px padding). Never null: a neutral
+## 16x16 canvas is returned when the baked atlas is missing.
 func interior_tex() -> CanvasTexture:
 	if _interior_canvas != null:
 		return _interior_canvas
 	return _interior_fallback()
 
-## Region of tile `tile_key` inside the interior atlas, in atlas pixels (always 8x8).
-## Unknown keys return the neutral tile rect (0,0,8,8 when the atlas is missing).
+## Region of tile `tile_key` inside the interior atlas, in atlas pixels (always 16x16).
+## Unknown keys return the neutral tile rect (0,0,16,16 when the atlas is missing).
 func interior_rect(tile_key: String) -> Rect2:
 	if _interior_rects.has(tile_key):
 		return _interior_rects[tile_key] as Rect2

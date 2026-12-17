@@ -165,7 +165,7 @@ func _tile_colors() -> Dictionary:
 	return out
 
 func _bake_interior(tile_colors: Dictionary) -> Dictionary:
-	# ---- interior tile atlas: 8x8 tiles, 1 px extruded padding
+	# ---- interior tile atlas: 16x16 tiles (4x the texels of the old 8x8 set), 1 px extruded padding
 	var keys: Array[String] = Interior.all_keys()
 	var items: Array = []
 	var glow_flags: Dictionary = {}
@@ -173,14 +173,15 @@ func _bake_interior(tile_colors: Dictionary) -> Dictionary:
 	for k: String in keys:
 		var base: Color = tile_colors.get(k, Color(0.32, 0.35, 0.42))
 		var cv: PixelCanvas = Interior.paint(k, base)
-		if cv.w != 8 or cv.h != 8:
-			push_error("bake_art: interior tile %s is %dx%d, expected 8x8" % [k, cv.w, cv.h])
+		if cv.w != 16 or cv.h != 16:
+			push_error("bake_art: interior tile %s is %dx%d, expected 16x16" % [k, cv.w, cv.h])
 			return {}
 		var has_em: bool = cv.has_emissive()
 		glow_flags[k] = has_em
 		if has_em:
 			glow_count += 1
 		items.append({"key": k, "canvas": cv})
+	# 48 tiles of 16x16 + 1px padding pack into 7x7 slots of 18x18 = 126x126 (128x128 atlas).
 	var packed: Dictionary = Packer.pack(items, 1, 128, 128, Style.NORMAL_STRENGTH)
 	if not packed["ok"]:
 		push_error("bake_art: interior tiles do not fit into a 128x128 atlas")
@@ -197,7 +198,7 @@ func _bake_interior(tile_colors: Dictionary) -> Dictionary:
 	for k2: String in keys:
 		manifest[k2] = rects[k2]
 	manifest["_meta"] = {
-		"cell": 8,
+		"cell": 16,
 		"padding": 1,
 		"size": [asize.x, asize.y],
 		"emissive": glow_flags,
@@ -336,9 +337,9 @@ func _write_contacts(pdata: Dictionary, ndata: Dictionary, fdata: Dictionary, id
 	if not ndata.is_empty():
 		var keys: Array = ndata["keys"]
 		var irects: Dictionary = ndata["rects"]
-		_save(Sheets.interior_tiles_sheet(ndata["alb"], irects, keys, 5, "INTERIOR TILES (8X8 @5X) - ALBEDO", 8), CONTACT_DIR + "contact_interior_tiles.png")
-		_save(Sheets.interior_tiles_sheet(ndata["nrm"], irects, keys, 5, "INTERIOR TILES - NORMAL MAP", 8), CONTACT_DIR + "contact_interior_tiles_normal.png")
-		_save(Sheets.interior_tiles_sheet(ndata["emi"], irects, keys, 5, "INTERIOR TILES - EMISSIVE MAP", 8), CONTACT_DIR + "contact_interior_tiles_emissive.png")
+		_save(_interior_tiles_sheet(ndata["alb"], irects, keys, 4, "INTERIOR TILES (16X16 @4X) - ALBEDO", 8), CONTACT_DIR + "contact_interior_tiles.png")
+		_save(_interior_tiles_sheet(ndata["nrm"], irects, keys, 4, "INTERIOR TILES (16X16 @4X) - NORMAL MAP", 8), CONTACT_DIR + "contact_interior_tiles_normal.png")
+		_save(_interior_tiles_sheet(ndata["emi"], irects, keys, 4, "INTERIOR TILES (16X16 @4X) - EMISSIVE MAP", 8), CONTACT_DIR + "contact_interior_tiles_emissive.png")
 		_save(Sheets.character_sheet(ndata["calb"], ndata["crects"], ndata["kinds"], 8, "CHARACTERS (12X12 @8X) - FRAMES 0 IDLE / 1 / 2 WALK"), CONTACT_DIR + "contact_characters.png")
 		_save(Sheets.character_sheet(ndata["cnrm"], ndata["crects"], ndata["kinds"], 6, "CHARACTERS - NORMAL MAP (@6X)"), CONTACT_DIR + "contact_characters_normal.png")
 	if not fdata.is_empty():
@@ -368,6 +369,40 @@ func _write_contacts(pdata: Dictionary, ndata: Dictionary, fdata: Dictionary, id
 	if not idata.is_empty():
 		_save(Sheets.icons_sheet(idata["res"], 5, 6, "RESOURCE ICONS (16X16 @5X)", 136, 106), CONTACT_DIR + "contact_icons_resources.png")
 		_save(Sheets.icons_sheet(idata["ui"], 4, 8, "CATEGORY + UI ICONS (16X16 @4X)", 126, 88), CONTACT_DIR + "contact_icons_ui.png")
+
+## 16x16-aware labelled contact sheet of interior tiles (the shared ContactSheet grid helper is
+## sized for the legacy 8x8 stride, so the interior bake builds its own cells here).
+func _interior_tiles_sheet(atlas: Image, rects: Dictionary, keys: Array, scale: int, title: String, cols: int = 8) -> Image:
+	var max_label: int = 0
+	for k: String in keys:
+		max_label = maxi(max_label, Sheets.text_width(k))
+	var cell_w: int = maxi(16 * scale, max_label) + 14
+	var cell_h: int = 16 * scale + 20
+	var rows: int = int(ceil(float(keys.size()) / float(maxi(cols, 1))))
+	var img_w: int = cols * cell_w + 8
+	var img_h: int = rows * cell_h + 34
+	var img := Image.create_empty(img_w, img_h, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.06, 0.07, 0.1, 1.0))
+	img.fill_rect(Rect2i(0, 0, img_w, 24), Color(0.1, 0.13, 0.2, 1.0))
+	Sheets.text(img, 10, 7, title, Color(0.45, 0.9, 0.95, 1.0), 2)
+	for i in keys.size():
+		var k2: String = str(keys[i])
+		if not rects.has(k2):
+			continue
+		var r: Array = rects[k2]
+		var src := Rect2i(int(r[0]), int(r[1]), int(r[2]), int(r[3]))
+		var col: int = i % cols
+		var row: int = i / cols
+		var cx: int = 8 + col * cell_w
+		var cy: int = 30 + row * cell_h
+		img.fill_rect(Rect2i(cx, cy, cell_w - 4, cell_h - 4), Color(0.09, 0.105, 0.15, 1.0))
+		var reg: Image = atlas.get_region(src)
+		var scaled: Image = Image.create_from_data(reg.get_width(), reg.get_height(), false, Image.FORMAT_RGBA8, reg.get_data())
+		if scale != 1:
+			scaled.resize(reg.get_width() * scale, reg.get_height() * scale, Image.INTERPOLATE_NEAREST)
+		img.blit_rect(scaled, Rect2i(0, 0, scaled.get_width(), scaled.get_height()), Vector2i(cx + 3, cy + 2))
+		Sheets.text(img, cx + 3, cy + src.size.y * scale + 5, k2, Color(0.78, 0.84, 0.92, 1.0), 1)
+	return img
 
 # ------------------------------------------------------------------ io helpers
 
