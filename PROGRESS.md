@@ -123,3 +123,15 @@ screenshot was inspected, and the breaker pass has no open crash or save-corrupt
 ## Temporal motion-vector pass - Temporal 2D upscaler
 - New TemporalUpscaler + temporal_2d.gdshader: ping-pong HDR history viewports at window res, low-res MotionMap viewport drawn with moving vessels/orbiting planets/character motion vectors + analytic camera pan/zoom reprojection, neighbourhood-clamped reactive TAA blend + FSR1 EASU/RCAS reconstruction.
 - Settings upscaler option "Temporal 2D (motion vectors + TAA + RCAS)"; tests extended in test_rendering_options (90 checks). Verified headless full suite 49 suites / 17,511 checks / 0 failed; windowed Vulkan & D3D12 0.75x screenshots no shader errors.
+
+## Default ship balance pass - Nimbatus-style all-direction defaults
+- All mobile built-in ships now have real multi-direction thrust coverage with RCS quads around balanced hulls instead of forward-only engines relying on fly-by-wire vectoring. `data/parts.json` unchanged (RCS 2200 omni / -4 power / 1.5 heat / 2 mass); layouts edited in place keeping interiors solid→solid.
+- Current stats:
+  - Starter (7×3, 20 parts): mass 87, thrust F/B/L/R 12400/4400/4400/4400, 2 RCS top/bottom at (1,0),(1,2), power 52/63 battery 200, heat 80/24, accel 142.5; clamp/laser/sensor/battery/rooms preserved.
+  - Pathfinder (14×9, 58 parts, 11 rooms): mass 312, thrust 24800/8800/8800/8800, 4 RCS rear-corner symmetric pairs at (0,3),(1,3),(0,6),(1,6), power 204/185 battery 200, heat 160/48, accel 79.5, HP 4350; airlock (3,6), clamp (8,6), warp (1,4), cockpit (10,4), sensor (12,4), gun (13,4) and rooms preserved.
+  - Gnat Drone (6×3, 13 parts): mass 39, thrust 6900/4400/4400/4400, 2 RCS top/bottom at (1,0),(1,2), power 40/22, heat 40/24 (added radiator at free (4,0)), accel 176.9.
+  - Gunship (9×6, 38 parts): mass 277, thrust 47400/15400/15400/15400, 7 RCS (top row (0,0),(2,0),(4,0) + rear-lower 2x2 at (0..1,4..5)) around 1 `thruster_l`, power 220/163, heat 200/60, accel 171.1; shield/fuel/weapons/cargo/rooms preserved.
+  - Hauler (9×4, 27 parts): mass 176, thrust 12400/4400/4400/4400, 2 RCS at (0,2),(8,0) around 1 `thruster_m`, power 220/63 battery 200, heat 120/36, accel 70.5; shield/fuel/sensor/320 cargo/clamp/rooms preserved.
+  - Mothership (13×7, 49 parts): mass 470, thrust 49600/17600/17600/17600, 8 RCS in symmetric 2x2 blocks (x0..1, y0..1 and y4..5) flanking central `thruster_l`, power 440/358 battery 1200, heat 440/132, accel 105.5; hangar/drone bay/factory/shields/fuel/rooms/clamps preserved.
+  - Station (immobile, 3 st_dock at (3,9),(6,9),(9,9)) and wreck (invalid, core-less) unchanged.
+- Tests: `test_ship_design` 552 checks (adds all-direction thrust coverage/symmetry/no-fly-by-wire math/power/heat/RCS top-bottom balance/interior reachability/structural cells checks), `test_flight_movement` 217 checks (all six defaults fly in 4 directions without spin, sustained reverse/strafe power/heat/hull checks, RCS plumes, legacy synthetic forward-only fallback test preserved). Targeted suites redesign/docking_ux/landing/flight/character/onfoot/crew/fleet/ai/perf/interior/polish/base all pass.

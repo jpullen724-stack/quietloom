@@ -106,6 +106,35 @@ live in `tests/reports/`:
 
 ## Redesign WIP: onboarding, living ship interiors, crew and GUI
 
+### Default ship balance pass: Nimbatus-style all-direction silhouettes
+
+All mobile built-in ships are now genuinely omnidirectional, built the Nimbatus way: thrusters/
+RCS quads scattered around a balanced hull rather than a forward-only main engine leaning on
+fly-by-wire vectoring. Stats are computed from real parts (`ExampleDesigns.*`, `data/parts.json`
+unchanged — RCS Quad stays 2200 omni thrust / -4 power / 1.5 heat / 2 mass). Each default covers
+forward, reverse, left and right with its own parts (no legacy 45%/40% fly-by-wire fill needed for
+normal movement), has left = right = reverse thrust symmetry, balanced top/bottom RCS placement
+(<=1 skew), power draw covered by generation (starter is the only battery-backed exception),
+radiators sized for a full diagonal burn, and clean validation/interiors. The legacy fly-by-wire
+fallback remains in `Vessel` only for synthetic/player forward-only designs and is still regression
+tested.
+
+| Design | Parts | Mass | Thrust F / B / L-R | RCS quads (layout) | Power gen/draw | Heat cap/diss | Extras |
+|---|---|---|---|---|---|---|---|
+| Wren-class Starter (`starter_ship`, 7×3) | 20 | 87 | 12400 / 4400 | 2 — top/bottom pair at (1,0),(1,2) around 1 `thruster_m` | 52/63 (battery 200) | 80/24 | 1 pulse laser, sensor, shield, clamp (6,2), cockpit, cargo, battery unchanged |
+| Wren-class Pathfinder (`pathfinder_ship`, 14×9) | 58 | 312 | 24800 / 8800 | 4 — rear-corner 2×2 symmetric at (0,3),(1,3),(0,6),(1,6) around 2 `thruster_m` | 204/185 (battery 200) | 160/48 | old small forward thrusters + 2 armor → RCS; 2 trusses → solar/radiator; airlock (3,6), clamp (8,6), warp (1,4), rooms/interior unchanged |
+| Gnat Drone (`starter_drone`, 6×3) | 13 | 39 | 6900 / 4400 | 2 — top/bottom pair at (1,0),(1,2) around 1 `thruster_s` | 40/22 | 40/24 | added radiator in free (4,0) cell for diagonal heat margin |
+| Bulwark Gunship (`gunship`, 9×6) | 38 | 277 | 47400 / 15400 | 7 — 3 top-edge (0,0),(2,0),(4,0) + rear-lower 2×2 block (0..1,4..5) around 1 `thruster_l` | 220/163 | 200/60 | dropped 1 heavy engine, corner armor + 2 top radiators → RCS; kept shield 900, fuel 450, weapons, cargo, all rooms |
+| Mule Hauler (`hauler`, 9×4) | 27 | 176 | 12400 / 4400 | 2 — lower rear engine bay (0,2) + free nose-top cell (8,0) around 1 `thruster_m` | 220/63 (battery 200) | 120/36 | kept shield, fuel, battery, sensor, 320 cargo, clamp, all rooms |
+| Loom Mothership (`mothership`, 13×7) | 49 | 470 | 49600 / 17600 | 8 — two symmetric 2×2 RCS blocks (x0..1, y0..1 and y4..5) flanking 1 central `thruster_l` | 440/358 (battery 1200) | 440/132 | hangar, drone bay/factory, 1800 shield, 900 fuel, cargo/crew rooms all unchanged |
+
+`station()` (immobile orbital hub with `st_dock` ports at (3,9),(6,9),(9,9)) and `wreck()` (broken,
+core-less) are unchanged in role and layout. Regression coverage lives in
+`tests/suites/test_ship_design.gd` (all-six-ship thrust coverage/symmetry/no-fly-by-wire/no-vector
+proof, power/heat budget, RCS top/bottom balance, interior core reachability, structural cells) and
+`tests/suites/test_flight_movement.gd` (all six defaults fly in four directions without spin,
+sustained reverse/strafe power/heat/hull checks, plus the synthetic forward-only fallback test).
+
 ### Friend PR #1 merged: benchmark suite, F3 perf overlay, rendering optimizations, Vulkan Forward+
 
 Merged `franktheglock/quietloom` PR #1 (commit `9f223f7`) on top of the redesign pass 2 work:
@@ -251,13 +280,15 @@ Merged `franktheglock/quietloom` PR #2 (commit `aa72d07`) on top of the Nimbatus
   machine. Huge stress designs (>600 parts / >1200 cells) skip the pixel pass to keep the editor
   fast (5000-part open: ~190 ms).
 - **Kestrel Pathfinder:** the starter exterior was rebuilt again as a genuinely modular 14×9
-  craft: forked 4-engine cluster (2 main + 2 small thrusters) around a central warp core, a
-  single-cell corridor spine with upper/lower quarters + medbay + cargo + reactor pods, dorsal
-  and ventral solar outrigger pods held off the hull by exposed `Light Strut` trusses, fuel
-  tank/battery/radiators, shield, gyro, cockpit + sensor + pulse laser nose, ventral airlock and
-  docking clamp. 58 parts (was 70), 11 rooms, mass 329, accel 63.8 px/s², turn 4.23 rad/s²,
-  power 192/181 (battery 200), heat cap/dissipation 120/36, HP 4765, 900 sensor, 150 shield,
-  validation clean with no warnings. `test_redesign` bounds/cargo/room checks still pass.
+  craft around a central warp core, a single-cell corridor spine with upper/lower quarters +
+  medbay + cargo + reactor pods, dorsal and ventral solar outrigger pods held off the hull by
+  exposed trusses, fuel tank/battery/radiators, shield, gyro, cockpit + sensor + pulse laser
+  nose, ventral airlock and docking clamp. After the all-direction balance pass it carries twin
+  `thruster_m` engines plus 4 symmetric rear-corner RCS quads: 58 parts, 11 rooms, mass 312,
+  thrust F/B/L/R 24800/8800/8800/8800, accel 79.5 px/s², power 204/185 (battery 200), heat
+  cap/dissipation 160/48, HP 4350, 900 sensor, 150 shield, validation clean with no warnings.
+  `test_redesign` bounds/cargo/room checks still pass; airlock (3,6), docking clamp (8,6) and
+  warp drive (1,4) cells are unchanged.
 - **Meridian Station / orbital hub:** `ExampleDesigns.station()` is no longer a filled 15×9
   rectangle. It is now a 16×10 plus-shaped orbital hub: `st_core` inside a walkable hull ring,
   `st_hangar` on the north arm flanked by solar wings, `st_market` + `st_missions` on the west
@@ -324,7 +355,8 @@ Merged `franktheglock/quietloom` PR #2 (commit `aa72d07`) on top of the Nimbatus
 The current build starts with a **guided, NPC-driven onboarding** instead of dropping you into a
 hostile fleet:
 
-- **Fresh start:** 150 cr, a small starter kit and a roomy 13×7 **Wren-class Pathfinder** (Kestrel layout, 14×9, 58 parts) with
+- **Fresh start:** 150 cr, a small starter kit and a roomy 13×7 **Wren-class Pathfinder** (Kestrel layout, 14×9, 58 parts,
+  twin main engines + 4 symmetric RCS quads for true all-direction flight) with
   11 interior rooms (corridor, cockpit/helm, quarters, medbays, cargo holds, reactor rooms,
   airlock). Home space is calm: no ambient pirate/fleet waves until the combat chapters unlock
   them in dangerous systems.
@@ -385,7 +417,7 @@ physical key codes, so WASD stays in the same place on any keyboard layout.
 |---|---|---|
 | Thrust forward / back | `W` / `S` | Accelerate along the nose / reverse. |
 | Turn left / right | `A` / `D` | Rotate (reaction wheel / gyro torque, scaled by mass). |
-| Strafe left / right | `Q` / `E` | Lateral thrust with RCS parts. |
+| Strafe left / right | `Q` / `E` | Lateral thrust from RCS quads (all built-in mobile ships carry them around the hull). |
 | Boost | `Shift` | Extra thrust, burns boost fuel. |
 | Brake | `Space` | Flight assist; counter-thrust to come to rest. |
 | Fire bound parts | `LMB` | Fires the part(s) bound to slot `part_1` (you can also press slots directly). |
@@ -462,8 +494,12 @@ physical key codes, so WASD stays in the same place on any keyboard layout.
   planet is a huge flat disc (radius 9,000–18,000 px) at its orbital position; flying onto it *is*
   descending onto it. The camera never rotates; ship-local `+X` is forward.
 - Thrust, turn and strafe come from real parts: thrusters push at their own positions, so off-centre
-  engines spin you; reaction wheels and RCS counter torque up to their capacity. Power, heat, fuel
-  and ammo are real limits. Boosting burns fuel; normal flight does not.
+  engines spin you; reaction wheels and RCS counter torque up to their capacity. Every built-in
+  mobile default (Starter, Pathfinder, Gnat Drone, Gunship, Hauler, Mothership) is Nimbatus-style
+  omnidirectional: RCS quads around the hull provide real forward/reverse/lateral jets, so basic
+  movement never relies on fly-by-wire. Only synthetic/user forward-only designs use the legacy
+  45%/40% main-engine vectoring fallback. Power, heat, fuel and ammo are real limits. Boosting
+  burns fuel; normal flight does not.
 - Approach a planet and the atmosphere ring zooms the camera in, tints the view and streams terrain
   chunks around you. Press `L` low and slow over clear, solid ground to land; press `L` again to take
   off. Terrain collisions apply to projectiles while over the ground.
