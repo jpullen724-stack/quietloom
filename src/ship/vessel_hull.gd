@@ -109,11 +109,23 @@ static func model_offset_for_world(world_offset: Vector2, global_rot: float, mir
 		o.y = -o.y
 	return o
 
+## Vessel-local Y coordinate of the hull's longitudinal centreline (design bounds middle row).
+## Mirroring must reflect around this line, not around local y=0 (the design's top edge), or the
+## whole ship jumps off the camera when it flips to face left.
+static func mirror_center_y(v: Vessel) -> float:
+	if v == null or not is_instance_valid(v) or v.design == null:
+		return 0.0
+	var b: Rect2i = v.design.bounds()
+	if b.size.y <= 0:
+		return 0.0
+	return (float(b.position.y) + float(b.size.y) * 0.5) * float(C.PART)
+
 ## Transform triple for draw_set_transform() when a weapon sprite centred on `center` (unmirrored
 ## model coordinates) is rotated by `delta` while the exterior mirror state is `mirrored`.
-static func sprite_draw_transform(center: Vector2, delta: float, mirrored: bool) -> Dictionary:
+## `mirror_y` is the longitudinal centreline from mirror_center_y() (0 keeps the old origin pivot).
+static func sprite_draw_transform(center: Vector2, delta: float, mirrored: bool, mirror_y: float = 0.0) -> Dictionary:
 	if mirrored:
-		return {"position": Vector2(center.x, -center.y), "rotation": -delta, "scale": Vector2(1.0, -1.0)}
+		return {"position": Vector2(center.x, 2.0 * mirror_y - center.y), "rotation": -delta, "scale": Vector2(1.0, -1.0)}
 	return {"position": center, "rotation": delta, "scale": Vector2.ONE}
 
 ## Vessel meta "turret_aim_local" ({uid: local angle}) as a Dictionary ({} when absent/invalid).
@@ -150,9 +162,12 @@ func _draw() -> void:
 	_drawn_grot = grot
 	_drawn_mirror = mirrored
 	var model_scale: Vector2 = Vector2(1.0, -1.0) if mirrored else Vector2.ONE
+	var mirror_y: float = mirror_center_y(vessel)
+	var root_origin: Vector2 = Vector2(0.0, 2.0 * mirror_y if mirrored else 0.0)
 	# Everything below is drawn in unmirrored vessel-local model coordinates; this transform
-	# mirrors the whole exterior when the hull heads left so the ship keeps its top side up.
-	draw_set_transform(Vector2.ZERO, 0.0, model_scale)
+	# reflects the whole exterior around the hull's longitudinal centreline when the ship heads
+	# left, so it stays upright without shifting away from the camera focus.
+	draw_set_transform(root_origin, 0.0, model_scale)
 	# --- Nimbatus-style merged-hull backing pass -------------------------------------------
 	var sil_tex: Texture2D = vessel._sil_tex
 	var sil_rect: Rect2 = vessel._sil_rect
@@ -201,12 +216,12 @@ func _draw() -> void:
 			# default hull facing) computed by WeaponController from the same direction shots use.
 			var dst: Rect2 = e[2]
 			var delta: float = weapon_draw_delta(part_rot_for(vessel, uid), float(aim_v), mirrored)
-			var xt: Dictionary = sprite_draw_transform(dst.get_center(), delta, mirrored)
+			var xt: Dictionary = sprite_draw_transform(dst.get_center(), delta, mirrored, mirror_y)
 			var xt_pos: Vector2 = xt["position"]
 			var xt_scale: Vector2 = xt["scale"]
 			draw_set_transform(xt_pos, float(xt["rotation"]), xt_scale)
 			draw_texture_rect_region(tex, Rect2(-dst.size * 0.5, dst.size), e[3], tint)
-			draw_set_transform(Vector2.ZERO, 0.0, model_scale)
+			draw_set_transform(root_origin, 0.0, model_scale)
 		else:
 			draw_texture_rect_region(tex, e[2], e[3], tint)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)

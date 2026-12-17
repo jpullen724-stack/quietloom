@@ -26,6 +26,7 @@ func run(t: TestCtx) -> void:
 	var old_follow: Variant = Settings.get_value("pilot_turrets_follow_mouse")
 	var saved_player: Variant = Game.player
 	await _test_pure_helpers(t)
+	_test_mirror_center_pivot(t)
 	_test_sprite_pipeline(t)
 	_test_depth_offsets(t)
 	_test_depth_toggle(t)
@@ -188,6 +189,22 @@ func _test_pure_helpers(t: TestCtx) -> void:
 		for rot in 4:
 			var base_local: float = WeaponController.local_aim_angle(xf, xf.basis_xform(C.facing(rot)))
 			t.approx(angle_difference(base_local, VesselHull.weapon_base_angle(rot)), 0.0, 0.0001, "local_aim_angle of hull facing == rot*90deg (hull %.2f, rot %d)" % [a, rot])
+
+# --- left-heading mirror pivot: reflect around hull centerline, not local origin -------------
+
+func _test_mirror_center_pivot(t: TestCtx) -> void:
+	var d := ShipDesign.new()
+	d.add_part("hull", Vector2i(0, 3), 0)
+	d.add_part("hull", Vector2i(0, 4), 0)
+	var v := Vessel.new()
+	v.design = d
+	var mc: float = VesselHull.mirror_center_y(v)
+	t.approx(mc, (3.0 + 2.0 * 0.5) * float(C.PART), 0.001, "mirror centerline is hull bounds middle row (not local y=0)")
+	var held: Dictionary = VesselHull.sprite_draw_transform(Vector2(80.0, mc), 0.5, true, mc)
+	t.approx((held["position"] as Vector2).distance_to(Vector2(80.0, mc)), 0.0, 0.001, "mirrored part on centerline stays put (no camera jump)")
+	var reflected: Dictionary = VesselHull.sprite_draw_transform(Vector2(80.0, mc + 40.0), 0.0, true, mc)
+	t.approx((reflected["position"] as Vector2).y, mc - 40.0, 0.001, "mirrored part reflects about centerline")
+	v.free()
 
 # --- sprite rotation pipeline (normal + mirrored) --------------------------------------------
 

@@ -27,18 +27,18 @@ func _rcs_only_maneuver(ti: Vector2) -> bool:
 			return false
 	return saw_active
 
-func _draw_rcs_puffs(ti: Vector2, my: float) -> void:
+func _draw_rcs_puffs(ti: Vector2, my: float, _mirror_y: float = 0.0) -> void:
 	if vessel == null or vessel.design == null:
 		return
 	var mag := clampf(ti.length(), 0.0, 1.0)
 	if mag < 0.05:
 		return
-	# Physical local thrust -> visual model coords (the exterior is mirrored across local X when
-	# the hull heads left). Exhaust points opposite the requested force.
-	var force_model := Vector2(ti.x, ti.y * my)
-	if force_model.length_squared() < 0.000001:
+	# Work directly in final vessel-local visual coordinates (hull reflection already applied to
+	# the force vector's Y component); the hull bounds rectangle is symmetric around centreline.
+	var force_vis := Vector2(ti.x, ti.y * my)
+	if force_vis.length_squared() < 0.000001:
 		return
-	var exhaust: Vector2 = -force_model.normalized()
+	var exhaust: Vector2 = -force_vis.normalized()
 	var bounds: Rect2i = vessel.design.bounds()
 	if bounds.size.x <= 0 or bounds.size.y <= 0:
 		return
@@ -54,7 +54,7 @@ func _draw_rcs_puffs(ti: Vector2, my: float) -> void:
 	var col_outer := Color(0.52, 0.80, 1.0, 0.55 + 0.30 * mag)
 	var col_core := Color(0.90, 0.98, 1.0, 0.72 + 0.22 * mag)
 	var jet_len := 6.0 + 12.0 * mag
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2(1.0, my))
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	for s: float in [-1.0, 1.0]:
 		var nozzle := base + perp * span * 0.58 * s
 		var w := 2.2 + 1.2 * mag
@@ -81,6 +81,8 @@ func _draw() -> void:
 	# RenderingServer triangle batch bypasses draw_set_transform, so vertices are mirrored here).
 	var grot: float = vessel.global_transform.get_rotation() if vessel.is_inside_tree() else vessel.rotation
 	var my: float = -1.0 if VesselHull.is_mirrored_rotation(grot) else 1.0
+	var mirror_y: float = VesselHull.mirror_center_y(vessel)
+	var oy: float = 2.0 * mirror_y if my < 0.0 else 0.0
 	var n: int = vessel._thr_u.size()
 	var tx: PackedFloat32Array = vessel._thr_x
 	var ty: PackedFloat32Array = vessel._thr_y
@@ -121,10 +123,10 @@ func _draw() -> void:
 			var end_x := px + bx * length
 			var end_y := py + by * length
 			var v0 := qn * 4
-			pts.append(Vector2(px - perp_x, (py - perp_y) * my))
-			pts.append(Vector2(end_x - perp_x, (end_y - perp_y) * my))
-			pts.append(Vector2(end_x + perp_x, (end_y + perp_y) * my))
-			pts.append(Vector2(px + perp_x, (py + perp_y) * my))
+			pts.append(Vector2(px - perp_x, oy + (py - perp_y) * my))
+			pts.append(Vector2(end_x - perp_x, oy + (end_y - perp_y) * my))
+			pts.append(Vector2(end_x + perp_x, oy + (end_y + perp_y) * my))
+			pts.append(Vector2(px + perp_x, oy + (py + perp_y) * my))
 			cols.append(alpha_col)
 			cols.append(alpha_col)
 			cols.append(alpha_col)
@@ -145,9 +147,9 @@ func _draw() -> void:
 				get_canvas_item(), idx, pts, cols, uvs,
 				PackedInt32Array(), PackedFloat32Array(), plume_tex.get_rid())
 		if rcs_only:
-			_draw_rcs_puffs(ti, my)
+			_draw_rcs_puffs(ti, my, mirror_y)
 		return
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2(1.0, my))
+	draw_set_transform(Vector2(0.0, oy), 0.0, Vector2(1.0, my))
 	for i in n:
 		var lvl: float = lv[i]
 		if lvl <= 0.01 or rcs_only:
@@ -176,5 +178,5 @@ func _draw() -> void:
 			Vector2(basex + bx * length2 * 0.6, basey + by * length2 * 0.6)])
 		draw_colored_polygon(tri2, Color(1.0, 0.9, 0.65, 0.85))
 	if rcs_only:
-		_draw_rcs_puffs(ti, my)
+		_draw_rcs_puffs(ti, my, mirror_y)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)

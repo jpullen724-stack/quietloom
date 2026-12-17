@@ -8,7 +8,7 @@ extends Node
 ## shows the DeathScreen until the player respawns in a fresh starter ship.
 ##
 ## Prompt priority in PILOT: dock candidate -> "F: Dock"; else docked -> tap F acts (Station
-## services / board wreck / leave cockpit) while holding U ("Hold U: Undock") releases the clamps;
+## services / board wreck / leave cockpit) while U ("U: Undock", tap or hold) releases the clamps;
 ## else -> "F: Leave cockpit". On foot at your own helm: "F: Sit at helm". Sitting sets
 ## vessel.pilot = character; standing clears it.
 
@@ -1411,7 +1411,7 @@ func prompt_text() -> String:
 		return ""
 	return ""
 
-## Secondary prompt line under the primary one (e.g. "Hold U: Undock" while docked in PILOT).
+## Secondary prompt line under the primary one (e.g. "U: Undock" while docked in PILOT).
 func prompt_secondary_text() -> String:
 	if state == State.ON_FOOT:
 		var alt: String = onfoot.prompt_alt if (onfoot != null and is_instance_valid(onfoot)) else ""
@@ -1425,10 +1425,10 @@ func prompt_secondary_text() -> String:
 			return ""
 		if not boarding.has_candidate() and boarding.is_docked(vessel):
 			if _docked_station() != null:
-				return "Hold %s: Undock   |   %s: Walk ship" % [Keys.label("undock"), Keys.label("melee")]
+				return "%s: Undock   |   %s: Walk ship" % [Keys.label("undock"), Keys.label("melee")]
 			if _docked_wreck() != null:
-				return "Hold %s: Undock   |   %s: Scrap wreck" % [Keys.label("undock"), Keys.label("cruise")]
-			return "Hold %s: Undock" % Keys.label("undock")
+				return "%s: Undock   |   %s: Scrap wreck" % [Keys.label("undock"), Keys.label("cruise")]
+			return "%s: Undock" % Keys.label("undock")
 		if not _tutorial_active() and not boarding.has_candidate() and not boarding.is_docked(vessel) and _scrap_target() != null and can_leave_cockpit():
 			return "%s: Leave cockpit" % Keys.label("interact")
 	return ""
@@ -1667,11 +1667,11 @@ func _handle_pilot_interact(delta: float) -> void:
 				_f_consumed = true
 				_u_hold = 0.0
 				return
-		# Dedicated undock key (U): holding it releases the clamps, so tapping F stays free for
-		# Station Services / boarding a wreck / leaving the cockpit. Neither action blocks the other.
+		# Dedicated undock key (U): a tap or hold immediately releases the clamps, so F stays free
+		# for Station Services / boarding a wreck / leaving the cockpit. Neither action blocks the other.
 		if Input.is_action_pressed("undock"):
 			_u_hold += delta
-			if _u_hold >= UNDOCK_HOLD_TIME:
+			if Input.is_action_just_pressed("undock") or _u_hold >= UNDOCK_HOLD_TIME:
 				_u_hold = 0.0
 				_f_hold_active = false
 				_f_consumed = true

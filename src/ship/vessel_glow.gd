@@ -40,7 +40,9 @@ func _draw() -> void:
 	var mirrored: bool = VesselHull.is_mirrored_rotation(grot)
 	_drawn_mirror = mirrored
 	var model_scale: Vector2 = Vector2(1.0, -1.0) if mirrored else Vector2.ONE
-	draw_set_transform(Vector2.ZERO, 0.0, model_scale)
+	var mirror_y: float = VesselHull.mirror_center_y(vessel)
+	var root_origin: Vector2 = Vector2(0.0, 2.0 * mirror_y if mirrored else 0.0)
+	draw_set_transform(root_origin, 0.0, model_scale)
 	var aim_map: Dictionary = VesselHull.turret_aim_map(vessel)
 	for k in n:
 		var e: Array = cache[list[k]]
@@ -58,12 +60,12 @@ func _draw() -> void:
 		if aim_v != null:
 			var dst: Rect2 = e[2]
 			var delta: float = VesselHull.weapon_draw_delta(VesselHull.part_rot_for(vessel, uid), float(aim_v), mirrored)
-			var xt: Dictionary = VesselHull.sprite_draw_transform(dst.get_center(), delta, mirrored)
+			var xt: Dictionary = VesselHull.sprite_draw_transform(dst.get_center(), delta, mirrored, mirror_y)
 			var xt_pos: Vector2 = xt["position"]
 			var xt_scale: Vector2 = xt["scale"]
 			draw_set_transform(xt_pos, float(xt["rotation"]), xt_scale)
 			draw_texture_rect_region(etex, Rect2(-dst.size * 0.5, dst.size), e[3], tint)
-			draw_set_transform(Vector2.ZERO, 0.0, model_scale)
+			draw_set_transform(root_origin, 0.0, model_scale)
 		else:
 			draw_texture_rect_region(etex, e[2], e[3], tint)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)

@@ -172,13 +172,15 @@ func _test_camera(t: TestCtx) -> void:
 	await t.step(110)
 	t.approx(cam.zoom.x, CameraRig.PILOT_ZOOM_SMALL, 0.02, "auto radius returns to ~0.75")
 
-	# On-foot mode zoom ~2.6.
+	# On-foot mode zoom ~2.6 and straight top-down (no angled camera tilt while walking).
 	Game.set_player_mode(C.PM_ON_FOOT)
 	await t.step(120)
 	t.approx(cam.zoom.x, CameraRig.ON_FOOT_ZOOM, 0.12, "on-foot zoom ~2.6")
+	t.approx(cam.zoom.y, cam.zoom.x, 0.0001, "on-foot/walking camera is uniform top-down with no tilt")
 	Game.set_player_mode(C.PM_PILOT)
 	await t.step(120)
 	t.approx(cam.zoom.x, CameraRig.PILOT_ZOOM_SMALL, 0.02, "back to pilot zoom")
+	t.approx(cam.zoom.y, cam.zoom.x * CameraRig.tilt_y(), 0.001, "piloting restores angled 2.5D tilt")
 
 	# Wheel nudge inside limits.
 	for i in 40:

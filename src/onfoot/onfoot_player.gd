@@ -1941,6 +1941,11 @@ func _physics_process(delta: float) -> void:
 		if eva_active:
 			_abort_eva()
 		return
+	# Standing inside a docked ship: U cannot release clamps from the cabin; tell the player how.
+	if Input.is_action_just_pressed("undock") and player != null and is_instance_valid(player):
+		var docked_v: Vessel = player.vessel
+		if docked_v != null and is_instance_valid(docked_v) and character.vessel == docked_v and Boarding.is_docked(docked_v):
+			Ev.toast("Sit at the helm (F), then press U to undock.", "info")
 	var pa: PauseAim = player.pause_aim
 	if pa != null and (pa.active or pa.executing):
 		return

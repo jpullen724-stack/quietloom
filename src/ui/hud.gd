@@ -1994,14 +1994,14 @@ func _draw_docked_status() -> void:
 	draw_string(dfont, Vector2(br.position.x + 18.0, br.position.y + 26.0), title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, title_fs, title_col)
 	var hint := ""
 	if bool(info.get("station", false)):
-		hint = "%s: Station services   |   %s: Walk ship   |   Hold %s: Undock" % [Keys.label("interact"), Keys.label("melee"), Keys.label("undock")]
+		hint = "%s: Station services   |   %s: Walk ship   |   %s: Undock" % [Keys.label("interact"), Keys.label("melee"), Keys.label("undock")]
 	else:
-		hint = "%s: Board / leave   |   Hold %s: Undock" % [Keys.label("interact"), Keys.label("undock")]
+		hint = "%s: Board / leave   |   %s: Undock" % [Keys.label("interact"), Keys.label("undock")]
 	var parts := _prompt_parts(hint)
 	var sw: float = _prompt_row(parts, 0.0, 0.0, 12, 18, UiTheme.TEXT_DIM, false)
 	_prompt_row(parts, cx - sw * 0.5, br.position.y + 48.0, 12, 18, Color(UiTheme.TEXT_DIM.r, UiTheme.TEXT_DIM.g, UiTheme.TEXT_DIM.b, alpha), true, alpha)
 
-## Splits a prompt like "Hold U: Undock   |   V: Walk ship" into key-cap segments.
+## Splits a prompt like "U: Undock   |   V: Walk ship" into key-cap segments.
 func _prompt_parts(text: String) -> Array:
 	var out: Array = []
 	for seg_v: String in text.split("|"):

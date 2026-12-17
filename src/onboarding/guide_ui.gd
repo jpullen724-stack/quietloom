@@ -429,7 +429,7 @@ func _controls_rows(tut: TutorialGuide) -> Array:
 		["PILOTING", "Shift", "Boost", ""],
 		["PILOTING", "Mouse + LMB", "Aim turrets & fire (or 1-9)", ""],
 		["PILOTING", "F", "Dock / station services / interact", ""],
-		["PILOTING", "Hold U", "Undock", ""],
+		["PILOTING", "U", "Undock", ""],
 		["PILOTING", "V", "Walk your ship (when docked)", ""],
 		["PILOTING", "L", "Land / take off", ""],
 		["PILOTING", "R", "Scan target", "scan"],

@@ -1426,15 +1426,15 @@ func _test_undock(t: TestCtx) -> void:
 	t.ok(b.docked_to == a, "docked after the ease")
 	# While docked, tap F -> leave the cockpit; sitting returns to PILOT; holding U -> undock.
 	t.eq(p.prompt_text(), "F: Leave cockpit", "docked in PILOT the primary prompt is Leave cockpit")
-	t.eq(p.prompt_secondary_text(), "Hold U: Undock", "secondary prompt explains holding U to undock")
+	t.eq(p.prompt_secondary_text(), "U: Undock", "secondary prompt explains U to undock")
 	await _tap_action(t, "interact")
 	t.eq(p.state, Player.State.ON_FOOT, "tapping F while docked leaves the cockpit")
 	t.ok(p.prompt_text().find("Sit at helm") >= 0, "at the own helm while docked the prompt is Sit at helm")
 	await _tap_action(t, "interact")
 	t.eq(p.state, Player.State.PILOT, "sitting returns to PILOT")
 	t.eq(a.pilot, p.character, "seated character is vessel.pilot")
-	t.eq(p.prompt_secondary_text(), "Hold U: Undock", "still docked: prompt offers Hold U: Undock")
-	# Hold U for 0.45 s to undock.
+	t.eq(p.prompt_secondary_text(), "U: Undock", "still docked: prompt offers U: Undock")
+	# Press/hold U to undock.
 	Input.action_press("undock")
 	await t.step(35)
 	Input.action_release("undock")

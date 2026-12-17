@@ -423,7 +423,7 @@ func _test_docked_hud_and_undock_key(t: TestCtx) -> void:
 	t.eq(bool(ds.get("station", false)), true, "HUD knows the partner is a station")
 	t.eq(bool(ds.get("banner_visible", false)), true, "HUD shows the arrival banner right after docking")
 	t.eq(str(ds.get("banner_name", "")), sname, "arrival banner names the station")
-	t.eq(p.prompt_secondary_text(), "Hold U: Undock   |   V: Walk ship", "station prompt advertises Hold U: Undock and V: Walk ship")
+	t.eq(p.prompt_secondary_text(), "U: Undock   |   V: Walk ship", "station prompt advertises U: Undock and V: Walk ship")
 	# Banner fades out after a few seconds while the subtle persistent status stays.
 	await t.step(268)
 	var ds2: Dictionary = hud.docked_status()
@@ -441,7 +441,7 @@ func _test_docked_hud_and_undock_key(t: TestCtx) -> void:
 	if ui != null:
 		ui.close_all()
 	await t.step(4)
-	# U is dedicated to undocking: holding U for 0.45 s releases the clamps and opens no screen.
+	# U is dedicated to undocking: pressing/holding U releases the clamps and opens no screen.
 	Input.action_press("undock")
 	await t.step(HOLD_FRAMES)
 	Input.action_release("undock")

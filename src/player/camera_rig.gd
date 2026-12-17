@@ -354,9 +354,17 @@ static func tilt_y() -> float:
 			return 1.0
 	return TILT_Y_25D
 
-## Camera2D zoom vector for a scalar zoom level, including the 2.5D vertical tilt.
-static func _zoom_vec(z: float) -> Vector2:
-	return Vector2(z, z * tilt_y())
+## Tilt used for the current view mode: angled 2.5D oblique while piloting in space/flight, but
+## straight top-down uniform zoom on foot (interior, EVA, surface) so rooms, tiles and characters
+## stay square and the walking camera reads cleanly.
+func _view_tilt_y() -> float:
+	if Game.player_mode == C.PM_ON_FOOT:
+		return 1.0
+	return tilt_y()
+
+## Camera2D zoom vector for a scalar zoom level, including the 2.5D vertical tilt (pilot only).
+func _zoom_vec(z: float) -> Vector2:
+	return Vector2(z, z * _view_tilt_y())
 
 func _update_shake(delta: float) -> void:
 	if _trauma > 0.0:
