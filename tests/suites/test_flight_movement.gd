@@ -12,6 +12,7 @@ func run(t: TestCtx) -> void:
 	_orig_assist = Settings.get_value("flight_assist")
 	Settings.set_value("flight_assist", true, false)
 	await _test_pathfinder_maneuvering(t)
+	_test_default_silhouette_symmetry(t)
 	await _test_mobile_examples(t)
 	await _test_all_defaults_sustained(t)
 	await _test_power_and_heat_scaling(t)
@@ -150,6 +151,78 @@ func _test_pathfinder_maneuvering(t: TestCtx) -> void:
 	t.eq(v._plumes_active, false, "plumes extinguish when controls return to neutral")
 	t.ok(v._thrust_levels.is_empty(), "thruster activity clears at neutral")
 	await _free_world(t, w)
+
+## Layout regression: every mobile default reads as a balanced Nimbatus-style vessel rather than a
+## lopsided module pile. Cell occupancy mirrors exactly across the bounds middle row, RCS quads
+## come in strict top/bottom mirrored pairs, the hull is one connected piece and the centreline
+## spine runs across the ship (allowing a one-cell nose docking-clearance gap).
+func _test_default_silhouette_symmetry(t: TestCtx) -> void:
+	var cases: Array = [
+		["Starter", ExampleDesigns.starter_ship()],
+		["Pathfinder", ExampleDesigns.pathfinder_ship()],
+		["Gnat Drone", ExampleDesigns.starter_drone()],
+		["Gunship", ExampleDesigns.gunship()],
+		["Hauler", ExampleDesigns.hauler()],
+		["Mothership", ExampleDesigns.mothership()],
+	]
+	for entry_v: Variant in cases:
+		var label := str((entry_v as Array)[0])
+		var d: ShipDesign = (entry_v as Array)[1]
+		var b := d.bounds()
+		var mid2 := b.position.y * 2 + b.size.y - 1
+		var mid_y := float(b.position.y) + float(b.size.y) * 0.5
+		var asym := 0
+		var top_rcs := 0
+		var bottom_rcs := 0
+		var center_rcs := 0
+		var rcs_total := 0
+		var rcs_mirrored := 0
+		for y in range(b.position.y, b.end.y):
+			for x in range(b.position.x, b.end.x):
+				var uid := d.part_at(Vector2i(x, y))
+				if uid == 0:
+					continue
+				var my := mid2 - y
+				if my < b.position.y or my >= b.end.y or d.part_at(Vector2i(x, my)) == 0:
+					asym += 1
+		for uid_v: Variant in d.parts:
+			var pd: Dictionary = d.parts[uid_v]
+			if str(pd.get("def", "")) != "rcs":
+				continue
+			rcs_total += 1
+			var cell: Vector2i = pd.get("cell", Vector2i.ZERO)
+			var cy := float(cell.y) + 0.5
+			if cy < mid_y:
+				top_rcs += 1
+			elif cy > mid_y:
+				bottom_rcs += 1
+			else:
+				center_rcs += 1
+			var muid := d.part_at(Vector2i(cell.x, mid2 - cell.y))
+			if muid != 0 and str(d.get_part(muid).get("def", "")) == "rcs":
+				rcs_mirrored += 1
+		t.eq(asym, 0, "%s default layout is longitudinally cell-symmetric (%d unmatched cells)" % [label, asym])
+		t.gt(float(top_rcs), 0.0, "%s RCS quads sit above the centreline (%d)" % [label, top_rcs])
+		t.eq(top_rcs, bottom_rcs, "%s RCS quads balance exactly top/bottom (%d/%d)" % [label, top_rcs, bottom_rcs])
+		t.eq(center_rcs, 0, "%s has no stray centreline RCS quad" % label)
+		t.eq(rcs_mirrored, rcs_total, "%s RCS quads are mirrored pairs (%d/%d)" % [label, rcs_mirrored, rcs_total])
+		t.eq(d.connected_groups().size(), 1, "%s hull is one connected structure" % label)
+		var spine_rows: Array[int] = []
+		if b.size.y % 2 == 1:
+			spine_rows.append(b.position.y + b.size.y / 2)
+		else:
+			spine_rows.append(b.position.y + b.size.y / 2 - 1)
+			spine_rows.append(b.position.y + b.size.y / 2)
+		for srow in spine_rows:
+			var best := 0
+			var run := 0
+			for x in range(b.position.x, b.end.x):
+				if d.part_at(Vector2i(x, srow)) != 0:
+					run += 1
+					best = maxi(best, run)
+				else:
+					run = 0
+			t.ok(best >= b.size.x - 1, "%s centre spine row %d stays continuous (%d of %d)" % [label, srow, best, b.size.x])
 
 func _test_mobile_examples(t: TestCtx) -> void:
 	# Every non-Pathfinder mobile default flies in all four directions without turning around;

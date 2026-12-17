@@ -52,75 +52,81 @@ static func _mod(id: String, n: int = 1) -> Dictionary:
 
 static func starter_ship() -> ShipDesign:
 	var d := _design("Wren-class Starter", "ship", 0)
+	# Nimbatus-style compact starter: a clean 7x3 hull with mirrored top/bottom rows around the
+	# centre engine row (radiator, RCS quad and battery pairs; hull/cargo corridor and nose
+	# weapon/control pairs). Self-powered: reactor + two solar panels cover the full 63 draw.
+	# Interior rooms/doors along rows y=1..2 keep the exact cockpit/reactor/corridor/cargo layout
+	# (and fixed crate cell (4,2)) relied on by the on-foot wall-walk and crate tests.
+	# row 0 (top): radiator, RCS, battery, hull, solar, pulse laser (part_1), nose sensor
 	_put(d, "radiator", 0, 0)
-	# Symmetric top/bottom RCS quad pair around the reactor/cockpit row: real reverse/strafe
-	# authority on top of the main engine (Nimbatus-style all-direction starter).
 	_put(d, "rcs", 1, 0, 0)
 	_put(d, "battery", 2, 0)
 	_put(d, "hull", 3, 0)
 	_put(d, "solar", 4, 0)
-
+	var gun_uid := _put(d, "wpn_pulse", 5, 0, 0)
+	if gun_uid > 0:
+		d.parts[gun_uid]["key"] = "part_1"
+	_put(d, "sensor", 6, 0)
+	# row 1 (centreline spine): engine, hull, reactor, cockpit, hull, shield, solar
 	_put(d, "thruster_m", 0, 1, 0)
 	_put(d, "hull", 1, 1)
 	_put(d, "reactor_s", 2, 1)
 	_put(d, "cockpit", 3, 1)
 	_put(d, "hull", 4, 1)
 	_put(d, "shield_s", 5, 1)
-
+	_put(d, "solar", 6, 1)
+	# row 2 (bottom): mirrored radiator/RCS/battery pair, fuel cell, cargo hold, hull, dock clamp
 	_put(d, "radiator", 0, 2)
 	_put(d, "rcs", 1, 2, 0)
-	_put(d, "hull", 2, 2)
+	_put(d, "battery", 2, 2)
 	_put(d, "fuel_tank", 3, 2)
 	_put(d, "cargo_s", 4, 2)
 	_put(d, "hull", 5, 2)
 	_put(d, "docking_clamp", 6, 2, 0)
-	# One forward pulse laser in the nose notch, bound to the primary fire group (LMB / key 1).
-	var gun_uid := _put(d, "wpn_pulse", 5, 0, 0)
-	if gun_uid > 0:
-		d.parts[gun_uid]["key"] = "part_1"
-	# Sensor array in the nose tip: gives the starter a real 900 px targeting range instead of
-	# falling back to the 600 px minimum. Sits inside the existing bounds (the docking clamp
-	# below already reaches x=6), so the hull footprint and interior room layout do not change.
-	_put(d, "sensor", 6, 0)
 	return d
 
 # --- pathfinder (roomy campaign starter) ----------------------------------------------------
 
-## "Kestrel" Pathfinder: a Nimbatus-inspired modular build with a central warp core, a low
-## single-cell corridor spine, swept solar outrigger pods held off the hull by exposed trusses,
-## a glass-cockpit nose with sensor + pulse laser, ventral airlock and docking clamp arms, and
-## compact reactor/cargo/quarters pods. Thrust is genuinely omnidirectional: twin main engines
-## on the centreline plus top/bottom symmetric RCS quads at the rear corners (forward, reverse
-## and lateral are all real part thrust, with no fly-by-wire fill needed).
+## "Wren-class Pathfinder": a Nimbatus-inspired modular vessel with strict longitudinal symmetry
+## around the centreline (y=4). A central warp core and hull corridor spine runs between the
+## three-engine tail bank (paired RCS quads above/below) and the glass cockpit/sensor/pulse nose.
+## Twin solar outrigger pods (identical top and bottom: solar arrays, fuel tank, radiator, battery,
+## armour) hang off the fuselage on mirrored twin struts. Quarters, medbay, cargo and reactor
+## modules are paired top and bottom around the spine; the ventral airlock and docking clamp at
+## (3,6)/(8,6) sit under matched top-row armour caps so the hull occupancy stays symmetric.
+## Thrust is genuinely omnidirectional with symmetric top/bottom RCS (3/3).
 static func pathfinder_ship() -> ShipDesign:
 	var d := _design("Wren-class Pathfinder", "ship", 0)
-	# --- dorsal solar outrigger pod (y=0..1) held off the hull by trusses (y=2) ---
-	_put(d, "fuel_tank", 3, 0)
+	# --- dorsal outrigger pod (y=0..1) on twin struts (y=2) ---
 	_put(d, "solar", 4, 0)
 	_put(d, "solar", 5, 0)
 	_put(d, "solar", 6, 0)
-	_put(d, "armor", 7, 0)
-	_put(d, "armor", 3, 1)
-	_put(d, "battery", 4, 1)
-	_put(d, "radiator", 5, 1)
-	_put(d, "strut", 6, 1)
-	_put(d, "armor", 7, 1)
-	# One truss becomes a solar panel (power margin for the RCS quads) and the mirrored ventral
-	# truss becomes a radiator (heat margin for all-direction burns); both stay solid/structural.
-	_put(d, "solar", 4, 2)
-	_put(d, "strut", 6, 2)
-	# --- upper fuselage (y=3): rear RCS quads replace the old forward-only small thruster pods ---
-	_put(d, "rcs", 0, 3, 0)
-	_put(d, "rcs", 1, 3, 0)
+	_put(d, "radiator", 7, 0)
+	_put(d, "armor", 4, 1)
+	_put(d, "fuel_tank", 5, 1)
+	_put(d, "radiator", 6, 1)
+	_put(d, "battery", 7, 1)
+	# --- upper outrigger mounts (y=2): armour cap over airlock/clamp + twin struts + power cell ---
+	_put(d, "rcs", 0, 2, 0)
+	_put(d, "rcs", 1, 2, 0)
+	_put(d, "solar", 2, 2)
+	_put(d, "armor", 3, 2)
+	_put(d, "strut", 4, 2)
+	_put(d, "strut", 7, 2)
+	_put(d, "armor", 8, 2)
+	# --- upper fuselage (y=3), mirrored by the lower fuselage (y=5) ---
+	_put(d, "thruster_m", 0, 3, 0)
+	_put(d, "armor", 1, 3)
 	_put(d, "armor", 2, 3)
 	_put(d, "hull", 3, 3)
 	_put(d, "quarters", 4, 3)
-	_put(d, "hull", 6, 3)
-	_put(d, "medbay", 7, 3)
+	_put(d, "medbay", 6, 3)
+	_put(d, "cargo_s", 7, 3)
 	_put(d, "reactor_s", 8, 3)
-	_put(d, "radiator", 9, 3)
-	_put(d, "hull_wedge", 10, 3, 0)
-	# --- main spine (y=4): twin main engines, warp core, corridor, cockpit, sensor, gun ---
+	_put(d, "solar", 9, 3)
+	_put(d, "radiator", 10, 3)
+	_put(d, "rcs", 11, 3, 0)
+	# --- main spine (y=4): engine bank, warp core, hull corridor, cockpit, sensor, pulse laser ---
 	_put(d, "thruster_m", 0, 4, 0)
 	_put(d, "warp_drive", 1, 4)
 	_put(d, "hull", 3, 4)
@@ -136,59 +142,64 @@ static func pathfinder_ship() -> ShipDesign:
 	var gun_uid := _put(d, "wpn_pulse", 13, 4, 0)
 	if gun_uid > 0:
 		d.parts[gun_uid]["key"] = "part_1"
-	# --- lower fuselage (y=5) ---
+	# --- lower fuselage (y=5): warp core fills x1..2 here; the rest mirrors y=3 ---
 	_put(d, "thruster_m", 0, 5, 0)
 	_put(d, "hull", 3, 5)
 	_put(d, "quarters", 4, 5)
-	_put(d, "hull", 6, 5)
+	_put(d, "medbay", 6, 5)
 	_put(d, "cargo_s", 7, 5)
 	_put(d, "reactor_s", 8, 5)
-	_put(d, "reactor_s", 9, 5)
-	_put(d, "gyro", 10, 5)
-	_put(d, "shield_s", 11, 5)
-	_put(d, "hull_wedge", 12, 5, 1)
-	# --- ventral RCS quads, hatches, trusses (y=6) ---
+	_put(d, "solar", 9, 5)
+	_put(d, "radiator", 10, 5)
+	_put(d, "rcs", 11, 5, 0)
+	# --- ventral mounts (y=6): RCS pair, solar, airlock, struts, docking clamp ---
 	_put(d, "rcs", 0, 6, 0)
 	_put(d, "rcs", 1, 6, 0)
-	_put(d, "armor", 2, 6)
+	_put(d, "solar", 2, 6)
 	_put(d, "airlock", 3, 6, 1)
-	_put(d, "radiator", 4, 6)
-	_put(d, "strut", 6, 6)
+	_put(d, "strut", 4, 6)
+	_put(d, "strut", 7, 6)
 	_put(d, "docking_clamp", 8, 6, 1)
-	# --- ventral solar outrigger pod (y=7..8) ---
+	# --- ventral outrigger pod (y=7..8), exact mirror of the dorsal pod ---
 	_put(d, "armor", 4, 7)
-	_put(d, "solar", 5, 7)
+	_put(d, "fuel_tank", 5, 7)
 	_put(d, "radiator", 6, 7)
-	_put(d, "armor", 7, 7)
+	_put(d, "battery", 7, 7)
+	_put(d, "solar", 4, 8)
 	_put(d, "solar", 5, 8)
 	_put(d, "solar", 6, 8)
+	_put(d, "radiator", 7, 8)
 	return d
 
 # --- starter drone --------------------------------------------------------------------------
 
 static func starter_drone() -> ShipDesign:
 	var d := _design("Gnat Drone", "drone", 5)
-	# Top/bottom symmetric RCS quads flank the small rear thruster. A second radiator fills the
-	# free nose-top cell (same bounds) so even a full diagonal burn never accumulates heat.
+	# Clean 7x3 dart: identical top/bottom wing rows (RCS quad, solar pair, radiator) mirrored
+	# around a straight centreline spine (thruster, hull, reactor, drone core, hull, logic sensor,
+	# logic gate). 15 parts, <=24 limit, all-direction RCS pair balanced 1/1.
+	# row 0 (top wing)
 	_put(d, "rcs", 1, 0, 0)
-	_put(d, "reactor_s", 2, 0)
+	_put(d, "solar", 2, 0)
 	_put(d, "radiator", 3, 0)
-	_put(d, "radiator", 4, 0)
-
+	_put(d, "solar", 4, 0)
+	# row 1 (spine)
 	_put(d, "thruster_s", 0, 1, 0)
 	_put(d, "hull", 1, 1)
-	_put(d, "drone_core", 2, 1)
-	_put(d, "hull", 3, 1)
-	_put(d, "logic_sensor", 4, 1)
-	_put(d, "hull_wedge", 5, 1)
-
+	_put(d, "reactor_s", 2, 1)
+	_put(d, "drone_core", 3, 1)
+	_put(d, "hull", 4, 1)
+	_put(d, "logic_sensor", 5, 1)
+	_put(d, "logic_gate", 6, 1)
+	# row 2 (bottom wing, identical to top wing)
 	_put(d, "rcs", 1, 2, 0)
-	_put(d, "hull", 2, 2)
-	_put(d, "logic_gate", 3, 2)
-	var sensor_uid := d.part_at(Vector2i(4, 1))
+	_put(d, "solar", 2, 2)
+	_put(d, "radiator", 3, 2)
+	_put(d, "solar", 4, 2)
+	var sensor_uid := d.part_at(Vector2i(5, 1))
 	if sensor_uid != 0:
 		d.parts[sensor_uid]["custom"] = {"type": "enemy_in_range", "op": "<", "value": 600, "channel": "enemy_near"}
-	var gate_uid := d.part_at(Vector2i(3, 2))
+	var gate_uid := d.part_at(Vector2i(6, 1))
 	if gate_uid != 0:
 		d.parts[gate_uid]["custom"] = {"gate": "and", "in_a": "enemy_near", "in_b": "enemy_near", "channel": "alert"}
 	return d
@@ -197,151 +208,154 @@ static func starter_drone() -> ShipDesign:
 
 static func gunship() -> ShipDesign:
 	var d := _design("Bulwark Gunship", "ship", 4)
-	# Nimbatus-style gunship: one heavy centreline-ish main engine at the upper rear plus seven
-	# RCS quads spread across the top row and rear-lower corner. Forward/reverse/lateral are all
-	# real thrust; the two top radiators and corner armor become RCS while five radiators remain
-	# (60/s dissipation still exceeds a full diagonal burn's 57/s heat).
-	# row 5 (rear-lower RCS cluster + radiators + cargo/weapons)
-	_put(d, "rcs", 0, 4, 0)
-	_put(d, "rcs", 1, 4, 0)
-	_put(d, "rcs", 0, 5, 0)
-	_put(d, "rcs", 1, 5, 0)
-	_put(d, "radiator", 2, 5)
-	_put(d, "radiator", 3, 5)
-	_put(d, "radiator", 4, 5)
-	_put(d, "cargo_l", 5, 4)
-	_put(d, "wpn_missile", 7, 4, 0)
-	_put(d, "hull_wedge", 8, 5)
-	# row 4
-	_put(d, "radiator", 2, 4)
-	_put(d, "fuel_tank_l", 3, 4, 0)
-	_put(d, "hull", 8, 4)
-	# row 3
-	_put(d, "hull", 0, 3)
-	_put(d, "hull", 1, 3)
-	_put(d, "reactor_l", 2, 2)
-	_put(d, "cockpit", 4, 3)
-	_put(d, "hull", 5, 3)
-	_put(d, "quarters", 6, 3, 0)
-	_put(d, "armor", 8, 3)
-	# row 2 (shield_l covers (4..5, 1..2))
-	_put(d, "hull", 6, 2)
-	_put(d, "hull", 8, 2)
-	# row 1
-	_put(d, "thruster_l", 0, 1, 0)
+	# Nimbatus-style heavy fighter: a 10x6 hull mirrored across the centre band (rows 2-3). The
+	# centre band carries the self-mirrored heavy engine, reactor, shield, cargo bay and twin nose
+	# weapons; rows 0/1 and 5/4 are exact top/bottom pairs: 2x2 RCS quad blocks at the rear corners
+	# (4 top / 4 bottom), paired quarters, fuel tanks, radiators and autocannon/pulse wing pods.
+	# row 0 (top outer wing)
+	_put(d, "rcs", 0, 0, 0)
+	_put(d, "rcs", 1, 0, 0)
+	_put(d, "quarters", 2, 0)
+	_put(d, "fuel_tank_l", 4, 0, 0)
+	_put(d, "radiator", 6, 0)
+	_put(d, "wpn_autocannon", 7, 0, 0, [_mod("fire", 1)])
+	# row 1 (top inner wing): RCS block, hull corridor, cockpit, hull corridor, nose radiators
+	_put(d, "rcs", 0, 1, 0)
+	_put(d, "rcs", 1, 1, 0)
 	_put(d, "hull", 2, 1)
 	_put(d, "hull", 3, 1)
-	_put(d, "shield_l", 4, 1)
+	_put(d, "cockpit", 4, 1)
+	_put(d, "hull", 5, 1)
 	_put(d, "hull", 6, 1)
-	_put(d, "wpn_railgun", 7, 1, 0, [_mod("pierce", 1), _mod("overcharge", 1)])
-	_put(d, "hull", 8, 1)
-	# row 0 (top-edge RCS quads replace corner armor and two radiators)
-	_put(d, "rcs", 0, 0, 0)
-	_put(d, "radiator", 1, 0)
-	_put(d, "rcs", 2, 0, 0)
-	_put(d, "hull", 3, 0)
-	_put(d, "rcs", 4, 0, 0)
-	_put(d, "hull", 5, 0)
-	_put(d, "wpn_autocannon", 6, 0, 0, [_mod("fire", 1)])
-	_put(d, "wpn_pulse", 7, 0, 0, [_mod("homing", 1), _mod("overcharge", 1)])
-	_put(d, "hull_wedge", 8, 0)
+	_put(d, "radiator", 7, 1)
+	_put(d, "radiator", 8, 1)
+	# rows 2-3 (self-mirrored centre band): engine, reactor, shield, cargo, railgun + missile
+	_put(d, "thruster_l", 0, 2, 0)
+	_put(d, "reactor_l", 2, 2)
+	_put(d, "shield_l", 4, 2)
+	_put(d, "cargo_l", 6, 2)
+	_put(d, "wpn_railgun", 8, 2, 0, [_mod("pierce", 1), _mod("overcharge", 1)])
+	_put(d, "wpn_missile", 9, 2, 0)
+	# row 4 (bottom inner wing): mirror of row 1 (sensor pairs with the cockpit cell)
+	_put(d, "rcs", 0, 4, 0)
+	_put(d, "rcs", 1, 4, 0)
+	_put(d, "hull", 2, 4)
+	_put(d, "hull", 3, 4)
+	_put(d, "sensor", 4, 4)
+	_put(d, "hull", 5, 4)
+	_put(d, "hull", 6, 4)
+	_put(d, "radiator", 7, 4)
+	_put(d, "radiator", 8, 4)
+	# row 5 (bottom outer wing): mirror of row 0 (pulse pairs with autocannon cell)
+	_put(d, "rcs", 0, 5, 0)
+	_put(d, "rcs", 1, 5, 0)
+	_put(d, "quarters", 2, 5)
+	_put(d, "fuel_tank_l", 4, 5, 0)
+	_put(d, "radiator", 6, 5)
+	_put(d, "wpn_pulse", 7, 5, 0, [_mod("homing", 1), _mod("overcharge", 1)])
 	return d
 
 # --- hauler ---------------------------------------------------------------------------------
 
 static func hauler() -> ShipDesign:
 	var d := _design("Mule Hauler", "ship", 3)
-	# Nimbatus-style cargo hauler: one workhorse main engine + two RCS quads (one in the lower
-	# rear engine bay, one in the free nose-top corner) give balanced all-direction thrust while
-	# keeping the shield, fuel tank, battery, sensor and 320 cargo untouched.
-	# row 0
-	_put(d, "radiator", 0, 0)
-	_put(d, "hull", 1, 0)
-	_put(d, "cargo_l", 2, 0)
-	_put(d, "hull", 4, 0)
-	_put(d, "hull", 5, 0)
-	_put(d, "hull", 6, 0)
-	_put(d, "hull_wedge", 7, 0)
-	_put(d, "rcs", 8, 0, 0)
-	# row 1
+	# Nimbatus-style cargo barge: 10x4 hull with exact mirrored outer rows (rows 0 and 3) and a
+	# self-mirrored centre band (rows 1-2). Twin stacked engines at the rear, paired RCS/radiator/
+	# battery/fuel/shield pods top and bottom, a 4x2 double cargo hold (two cargo_l = 320 units)
+	# with the reactor in the rear bay and the cockpit/clamp/sensor command nose.
+	# rows 0 and 3 (exact mirrored outer pods)
+	for y in [0, 3]:
+		_put(d, "rcs", 0, y, 0)
+		_put(d, "rcs", 1, y, 0)
+		_put(d, "radiator", 2, y)
+		_put(d, "battery", 3, y)
+		_put(d, "radiator", 4, y)
+		_put(d, "hull", 5, y)
+		_put(d, "radiator", 6, y)
+		_put(d, "fuel_tank_l", 7, y, 0)
+		_put(d, "shield_s", 9, y)
+	# rows 1-2 (self-mirrored centre band)
 	_put(d, "thruster_m", 0, 1, 0)
-	_put(d, "radiator", 1, 1)
-	_put(d, "hull", 4, 1)
-	_put(d, "hull", 5, 1)
-	_put(d, "hull", 6, 1)
+	_put(d, "reactor_l", 1, 1)
+	_put(d, "cargo_l", 3, 1)
+	_put(d, "cargo_l", 5, 1)
 	_put(d, "hull", 7, 1)
-	_put(d, "sensor", 8, 1)
-	# row 2
-	_put(d, "rcs", 0, 2, 0)
-	_put(d, "hull", 1, 2)
-	_put(d, "cargo_l", 2, 2)
-	_put(d, "reactor_l", 4, 2)
-	_put(d, "hull", 6, 2)
+	_put(d, "cockpit", 8, 1)
+	_put(d, "docking_clamp", 9, 1, 0)
+	_put(d, "thruster_m", 0, 2, 0)
 	_put(d, "hull", 7, 2)
-	_put(d, "docking_clamp", 8, 2, 0)
-	# row 3
-	_put(d, "radiator", 0, 3)
-	_put(d, "battery", 1, 3)
-	_put(d, "cockpit", 6, 3)
-	_put(d, "shield_s", 7, 3)
-	_put(d, "fuel_tank", 8, 3)
+	_put(d, "hull", 8, 2)
+	_put(d, "sensor", 9, 2)
 	return d
 
 # --- mothership -----------------------------------------------------------------------------
 
 static func mothership() -> ShipDesign:
 	var d := _design("Loom Mothership", "mothership", 6)
-	# Engines at the back: a central heavy engine flanked top and bottom by symmetric 2x2 RCS
-	# quad blocks (Nimbatus-style all-direction carrier) instead of three forward-only engines.
-	for cx in 2:
-		for cy in 2:
-			_put(d, "rcs", cx, cy, 0)
+	# Nimbatus-style carrier, 15x7, strictly mirrored around centreline y=3. Rear: 2x2 RCS quad
+	# blocks above/below twin centreline engines, flanked by radiator fins. Mid: paired reactors,
+	# 3x3 hangar, stacked crew deck (lab / drone bay / drone factory), paired fuel tanks and
+	# quarters, paired cargo holds. Fore: paired shields, command bridge (cockpit/medbay/brigs),
+	# sensor pods and four paired weapons, with three docking clamps in the nose column.
+	# --- x0..1 rear engine/RCS block ---
+	_put(d, "radiator", 0, 0)
+	_put(d, "radiator", 1, 0)
+	for cy in 2:
+		for cx in 2:
+			_put(d, "rcs", cx, 1 + cy, 0)
 			_put(d, "rcs", cx, 4 + cy, 0)
-	_put(d, "thruster_l", 0, 2, 0)
-	# reactors
+	_put(d, "thruster_m", 0, 3, 0)
+	_put(d, "thruster_m", 1, 3, 0)
+	_put(d, "radiator", 0, 6)
+	_put(d, "radiator", 1, 6)
+	# --- x2..3: paired reactors + hull corridor frame ---
 	_put(d, "reactor_l", 2, 0)
+	for cy in 3:
+		_put(d, "hull", 2, 2 + cy)
+		_put(d, "hull", 3, 2 + cy)
 	_put(d, "reactor_l", 2, 5)
-	# core services
-	_put(d, "hangar", 3, 2)
-	_put(d, "cargo_l", 6, 0)
-	_put(d, "drone_factory", 6, 2)
-	_put(d, "shield_l", 6, 4)
-	_put(d, "fuel_tank_l", 8, 1, 0)
-	_put(d, "drone_bay", 8, 2)
-	_put(d, "shield_l", 8, 4)
-	_put(d, "fuel_tank_l", 8, 6, 0)
-	# crew / command block
-	_put(d, "lab", 10, 0, 0)
-	_put(d, "quarters", 10, 1, 0)
-	_put(d, "cockpit", 10, 2)
-	_put(d, "wpn_scatter", 11, 2, 0, [_mod("fire", 1)])
-	_put(d, "medbay", 10, 3)
-	_put(d, "brig", 11, 3)
-	_put(d, "quarters", 10, 4, 0)
-	_put(d, "sensor_l", 10, 5, 0)
-	_put(d, "sensor", 10, 6)
-	# weapons
-	_put(d, "wpn_pulse", 8, 0, 0)
-	_put(d, "wpn_autocannon", 9, 0, 0, [_mod("overcharge", 2)])
-	_put(d, "wpn_pulse", 12, 4, 0)
-	# docking clamps
-	_put(d, "docking_clamp", 12, 1, 0)
-	_put(d, "docking_clamp", 12, 3, 0)
-	_put(d, "docking_clamp", 12, 5, 0)
-	# radiators and capacitor
-	_put(d, "radiator", 4, 0)
-	_put(d, "radiator", 5, 0)
-	_put(d, "radiator", 4, 1)
-	_put(d, "radiator", 5, 1)
-	_put(d, "radiator", 2, 2)
-	_put(d, "radiator", 2, 3)
-	_put(d, "radiator", 2, 4)
-	_put(d, "radiator", 4, 5)
-	_put(d, "radiator", 5, 5)
-	_put(d, "radiator", 4, 6)
-	_put(d, "radiator", 5, 6)
-	_put(d, "capacitor", 0, 6, 0)
-	_fill_hull(d, 0, 0, 11, 6)
+	# --- x4..6: hangar 3x3 flanked by paired fuel/quarter pods and radiator fins ---
+	_put(d, "fuel_tank_l", 4, 0, 0)
+	_put(d, "radiator", 6, 0)
+	_put(d, "quarters", 4, 1)
+	_put(d, "radiator", 6, 1)
+	_put(d, "hangar", 4, 2)
+	_put(d, "quarters", 4, 5)
+	_put(d, "radiator", 6, 5)
+	_put(d, "fuel_tank_l", 4, 6, 0)
+	_put(d, "radiator", 6, 6)
+	# --- x7..8: stacked crew deck (lab / drone bay / drone factory) ---
+	_put(d, "lab", 7, 1)
+	_put(d, "drone_bay", 7, 2)
+	_put(d, "drone_factory", 7, 4)
+	# --- x9..10: paired cargo holds + hull corridor link ---
+	_put(d, "cargo_l", 9, 0)
+	_put(d, "hull", 9, 2)
+	_put(d, "hull", 10, 2)
+	_put(d, "hull", 9, 3)
+	_put(d, "sensor", 10, 3)
+	_put(d, "hull", 9, 4)
+	_put(d, "hull", 10, 4)
+	_put(d, "cargo_l", 9, 5)
+	# --- x11..12: paired shields + bridge block (cockpit/medbay flanked by brigs) ---
+	_put(d, "shield_l", 11, 0)
+	_put(d, "hull", 11, 2)
+	_put(d, "brig", 12, 2)
+	_put(d, "cockpit", 11, 3)
+	_put(d, "medbay", 12, 3)
+	_put(d, "hull", 11, 4)
+	_put(d, "brig", 12, 4)
+	_put(d, "shield_l", 11, 5)
+	# --- nose prongs (x13..14): sensor pods, weapon pods and three docking clamps ---
+	_put(d, "sensor_l", 13, 0, 0)
+	_put(d, "docking_clamp", 13, 1, 0)
+	_put(d, "wpn_autocannon", 13, 2, 0, [_mod("overcharge", 2)])
+	_put(d, "wpn_pulse", 14, 2, 0)
+	_put(d, "docking_clamp", 13, 3, 0)
+	_put(d, "wpn_scatter", 13, 4, 0, [_mod("fire", 1)])
+	_put(d, "wpn_pulse", 14, 4, 0)
+	_put(d, "docking_clamp", 13, 5, 0)
+	_put(d, "sensor_l", 13, 6, 0)
 	return d
 
 # --- station --------------------------------------------------------------------------------

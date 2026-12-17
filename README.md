@@ -106,34 +106,39 @@ live in `tests/reports/`:
 
 ## Redesign WIP: onboarding, living ship interiors, crew and GUI
 
-### Default ship balance pass: Nimbatus-style all-direction silhouettes
+### Default ship redesign: longitudinally symmetric, Nimbatus-style hulls
 
-All mobile built-in ships are now genuinely omnidirectional, built the Nimbatus way: thrusters/
-RCS quads scattered around a balanced hull rather than a forward-only main engine leaning on
-fly-by-wire vectoring. Stats are computed from real parts (`ExampleDesigns.*`, `data/parts.json`
-unchanged — RCS Quad stays 2200 omni thrust / -4 power / 1.5 heat / 2 mass). Each default covers
-forward, reverse, left and right with its own parts (no legacy 45%/40% fly-by-wire fill needed for
-normal movement), has left = right = reverse thrust symmetry, balanced top/bottom RCS placement
-(<=1 skew), power draw covered by generation (starter is the only battery-backed exception),
-radiators sized for a full diagonal burn, and clean validation/interiors. The legacy fly-by-wire
-fallback remains in `Vessel` only for synthetic/player forward-only designs and is still regression
-tested.
+All mobile built-in ships (`ExampleDesigns.*`; `data/parts.json` unchanged) were redesigned so
+each reads as a clean, intentional modular vessel instead of a lopsided grid of parts. Every
+occupied cell mirrors across the ship's longitudinal centreline (bounds middle row): odd-height
+ships use one centreline row, even-height ships use a two-row centre band with self-mirrored
+2x2 modules. Mirrored pods/modules use the same part or the same role family top vs bottom
+(fixed single-instance parts such as the Pathfinder's warp drive/airlock/clamp or the bridge
+cockpit pair with a same-role filler on the mirrored cell), the hull is one connected structure
+with a continuous centreline spine and no isolated single-cell protrusions, and RCS quads come
+in strict mirrored top/bottom pairs instead of a one-sided cluster. All six still cover
+forward/reverse/left/right with real part thrust (no legacy fly-by-wire fill), power draw is
+covered by generation (the starter is now self-powered too), radiators cover the worst diagonal
+burn, and every doored interior room is reachable from the core room.
 
-| Design | Parts | Mass | Thrust F / B / L-R | RCS quads (layout) | Power gen/draw | Heat cap/diss | Extras |
-|---|---|---|---|---|---|---|---|
-| Wren-class Starter (`starter_ship`, 7×3) | 20 | 87 | 12400 / 4400 | 2 — top/bottom pair at (1,0),(1,2) around 1 `thruster_m` | 52/63 (battery 200) | 80/24 | 1 pulse laser, sensor, shield, clamp (6,2), cockpit, cargo, battery unchanged |
-| Wren-class Pathfinder (`pathfinder_ship`, 14×9) | 58 | 312 | 24800 / 8800 | 4 — rear-corner 2×2 symmetric at (0,3),(1,3),(0,6),(1,6) around 2 `thruster_m` | 204/185 (battery 200) | 160/48 | old small forward thrusters + 2 armor → RCS; 2 trusses → solar/radiator; airlock (3,6), clamp (8,6), warp (1,4), rooms/interior unchanged |
-| Gnat Drone (`starter_drone`, 6×3) | 13 | 39 | 6900 / 4400 | 2 — top/bottom pair at (1,0),(1,2) around 1 `thruster_s` | 40/22 | 40/24 | added radiator in free (4,0) cell for diagonal heat margin |
-| Bulwark Gunship (`gunship`, 9×6) | 38 | 277 | 47400 / 15400 | 7 — 3 top-edge (0,0),(2,0),(4,0) + rear-lower 2×2 block (0..1,4..5) around 1 `thruster_l` | 220/163 | 200/60 | dropped 1 heavy engine, corner armor + 2 top radiators → RCS; kept shield 900, fuel 450, weapons, cargo, all rooms |
-| Mule Hauler (`hauler`, 9×4) | 27 | 176 | 12400 / 4400 | 2 — lower rear engine bay (0,2) + free nose-top cell (8,0) around 1 `thruster_m` | 220/63 (battery 200) | 120/36 | kept shield, fuel, battery, sensor, 320 cargo, clamp, all rooms |
-| Loom Mothership (`mothership`, 13×7) | 49 | 470 | 49600 / 17600 | 8 — two symmetric 2×2 RCS blocks (x0..1, y0..1 and y4..5) flanking 1 central `thruster_l` | 440/358 (battery 1200) | 440/132 | hangar, drone bay/factory, 1800 shield, 900 fuel, cargo/crew rooms all unchanged |
+| Design | Parts | Bounds | Mass | Thrust F / B / L-R | RCS quads (layout) | Power gen/draw | Heat cap/diss (worst) | Extras |
+|---|---|---|---|---|---|---|---|---|
+| Wren-class Starter (`starter_ship`, 7×3) | 21 | 7×3 | 90 | 12400 / 4400 | 2 — mirrored pair (1,0)/(1,2) around 1 `thruster_m` | 64/63 (battery 400) | 80/24 (17) | mirrored radiator/RCS/battery pairs; extra solar at (6,1) makes it self-powered; pulse laser (5,0) `part_1`, sensor (6,0), cockpit (3,1), battery (2,0), cargo (4,2), clamp (6,2), reactor/corridor rooms unchanged for on-foot tests; 8 rooms |
+| Wren-class Pathfinder (`pathfinder_ship`, 14×9) | 63 | 14×9 | 317 | 37200 / 13200 | 6 — rear pairs (0..1,2)/(0..1,6) + wing-tip pair (11,3)/(11,5) around 3 `thruster_m` | 200/191 (battery 400) | 240/72 (47) | identical twin-strut dorsal/ventral outrigger pods (solar/fuel/radiator/battery/armor); paired quarters/medbay/cargo/reactor top & bottom; fixed airlock (3,6), clamp (8,6), warp (1,4), cockpit (10,4), sensor (12,4), gun (13,4) `part_1`; top-row armour caps at (3,2)/(8,2); 13 rooms |
+| Gnat Drone (`starter_drone`, 7×3) | 15 | 7×3 | 41 | 6900 / 4400 | 2 — mirrored pair (1,0)/(1,2) around 1 `thruster_s` | 88/22 | 80/24 (12.5) | identical top/bottom wing rows (RCS, solar, radiator, solar); straight centre spine (thruster, hull, reactor, drone core, hull, logic sensor, logic gate); <=24 parts; 3 rooms |
+| Bulwark Gunship (`gunship`, 10×6) | 36 | 10×6 | 276 | 49600 / 17600 | 8 — 2×2 blocks (0..1,0..1) top and (0..1,4..5) bottom flanking 1 `thruster_l` | 220/173 | 240/72 (60) | rows 0/5 and 1/4 exact pairs (quarters, fuel tanks, radiators, autocannon/pulse pods); centre rows 2-3 self-mirrored engine/reactor/shield/cargo/railgun+missile; cockpit paired with sensor; 9 rooms |
+| Mule Hauler (`hauler`, 10×4) | 29 | 10×4 | 208 | 24800 / 8800 | 4 — mirrored pairs (0,0)/(1,0) and (0,3)/(1,3) around 2 stacked `thruster_m` | 220/109 (battery 400) | 240/72 (40) | rows 0/3 exact mirrored pods (RCS, radiators, battery, hull, fuel tank, shield); centre band reactor_l + two cargo_l (320) + hull corridor + cockpit/clamp/sensor nose; 7 rooms |
+| Loom Mothership (`mothership`, 15×7) | 59 | 15×7 | 499 | 33600 / 17600 | 8 — 2×2 blocks (0..1,1..2) top and (0..1,4..5) bottom around 2 centreline `thruster_m` | 440/348 | 320/96 (66) | paired reactors, 3×3 hangar, stacked crew deck (lab/drone bay/drone factory), paired fuel tanks/quarters/cargo holds/shields, bridge cockpit/medbay/brigs, paired sensor_l and weapon pods, 3 docking clamps; 19 rooms |
 
 `station()` (immobile orbital hub with `st_dock` ports at (3,9),(6,9),(9,9)) and `wreck()` (broken,
 core-less) are unchanged in role and layout. Regression coverage lives in
-`tests/suites/test_ship_design.gd` (all-six-ship thrust coverage/symmetry/no-fly-by-wire/no-vector
-proof, power/heat budget, RCS top/bottom balance, interior core reachability, structural cells) and
-`tests/suites/test_flight_movement.gd` (all six defaults fly in four directions without spin,
-sustained reverse/strafe power/heat/hull checks, plus the synthetic forward-only fallback test).
+`tests/suites/test_ship_design.gd` (615 checks: all-six-ship thrust coverage/symmetry/no-fly-by-
+wire/no-vector proof, power/heat budget, strict top/bottom RCS balance, longitudinal occupancy
+symmetry, role-matched mirrored cells, no isolated protrusions, connected hull and continuous
+centre spine, interior core reachability, structural cells) and `tests/suites/test_flight_movement.gd`
+(261 checks: all six defaults fly in four directions without spin, sustained reverse/strafe
+power/heat/hull checks, a layout symmetry/RCS balance regression, plus the synthetic
+forward-only fallback test).
 
 ### Friend PR #1 merged: benchmark suite, F3 perf overlay, rendering optimizations, Vulkan Forward+
 
