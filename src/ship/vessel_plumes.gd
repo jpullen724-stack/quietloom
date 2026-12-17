@@ -17,6 +17,10 @@ func _draw() -> void:
 		plume_tex = Art.tex("fx_plume")
 		if plume_tex == null:
 			has_tex = false
+	# Plumes mirror with the rest of the exterior when the hull heads left (the raw
+	# RenderingServer triangle batch bypasses draw_set_transform, so vertices are mirrored here).
+	var grot: float = vessel.global_transform.get_rotation() if vessel.is_inside_tree() else vessel.rotation
+	var my: float = -1.0 if VesselHull.is_mirrored_rotation(grot) else 1.0
 	var n: int = vessel._thr_u.size()
 	var tx: PackedFloat32Array = vessel._thr_x
 	var ty: PackedFloat32Array = vessel._thr_y
@@ -46,10 +50,10 @@ func _draw() -> void:
 			var end_x := px + bx * length
 			var end_y := py + by * length
 			var v0 := qn * 4
-			pts.append(Vector2(px - perp_x, py - perp_y))
-			pts.append(Vector2(end_x - perp_x, end_y - perp_y))
-			pts.append(Vector2(end_x + perp_x, end_y + perp_y))
-			pts.append(Vector2(px + perp_x, py + perp_y))
+			pts.append(Vector2(px - perp_x, (py - perp_y) * my))
+			pts.append(Vector2(end_x - perp_x, (end_y - perp_y) * my))
+			pts.append(Vector2(end_x + perp_x, (end_y + perp_y) * my))
+			pts.append(Vector2(px + perp_x, (py + perp_y) * my))
 			cols.append(alpha_col)
 			cols.append(alpha_col)
 			cols.append(alpha_col)
@@ -70,6 +74,7 @@ func _draw() -> void:
 				get_canvas_item(), idx, pts, cols, uvs,
 				PackedInt32Array(), PackedFloat32Array(), plume_tex.get_rid())
 		return
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2(1.0, my))
 	for i in n:
 		var lvl: float = lv[i]
 		if lvl <= 0.01:
@@ -97,3 +102,4 @@ func _draw() -> void:
 			Vector2(basex - perp_x * wid * 0.5, basey - perp_y * wid * 0.5),
 			Vector2(basex + bx * length2 * 0.6, basey + by * length2 * 0.6)])
 		draw_colored_polygon(tri2, Color(1.0, 0.9, 0.65, 0.85))
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)

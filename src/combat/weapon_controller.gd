@@ -3,6 +3,15 @@ extends Node
 ## Per-vessel weapon firing (DESIGN.md 6). Reads `vessel.control.fire` (slot -> bool) every physics
 ## tick and fires every alive, enabled weapon part whose `key` equals that slot. Toggle parts flip
 ## on each press edge of their slot. Rebuilds its weapon list on the vessel's `structure_changed`.
+##
+## Every physics tick (also while cooling down or not firing) each weapon's current world aim
+## direction is converted to a vessel-local angle and stored in the vessel meta
+## "turret_aim_local" ({uid: angle}); VesselHull/VesselGlow rotate weapon sprites to match it.
+
+const AIM_META := "turret_aim_local"
+## Minimum squared distance (px^2) between a weapon mount and its cursor/gunner target before the
+## aim vector is considered meaningful; closer targets keep the default hull/part facing.
+const AIM_MIN_DIST_SQ := 25.0
 
 var vessel: Vessel = null
 var projectiles: Projectiles = null
@@ -172,12 +181,101 @@ static func shot_multipliers(effects: Array) -> Dictionary:
 func weapon_count() -> int:
 	return weapons.size()
 
+## True when the player is actually sitting at the helm of `vessel` (PILOT state). Lightweight
+## player stubs without a state property fall back to the vessel link so tests stay simple.
+static func _player_pilots(vessel: Vessel) -> bool:
+	if vessel == null or Game.player == null or not is_instance_valid(Game.player):
+		return false
+	if Game.player.get("vessel") != vessel:
+		return false
+	var st_v: Variant = Game.player.get("state")
+	if st_v != null and int(st_v) != Player.State.PILOT:
+		return false
+	return true
+
+## Converts a world-space aim direction into a vessel-local angle via the inverse global basis.
+static func local_aim_angle(xf: Transform2D, aim_world_dir: Vector2) -> float:
+	var local_dir: Vector2 = xf.affine_inverse().basis_xform(aim_world_dir)
+	if local_dir.length_squared() < 0.0000001:
+		return 0.0
+	return local_dir.angle()
+
+## Current world-space aim direction for one weapon part. Used both for firing and for the visual
+## turret aim metadata so the sprites always match the shots:
+##   * default: the hull/part facing (C.facing(part.rot) in vessel space);
+##   * Gunner crew target: vessel meta "gunner_aim_pos" takes priority for the player's vessel;
+##   * player-piloted mouse aim: Settings "pilot_turrets_follow_mouse" (on when unset), only in a
+##     real window (headless/tests stay deterministic hull-facing) and never for `no_track` parts.
+## Targets closer than 5 px (squared distance <= 25) are ignored, keeping the default hull/part
+## facing (or the mouse fallback when a Gunner target is too close).
+func aim_dir_for(part: Dictionary, mount_pos: Vector2, xf: Transform2D) -> Vector2:
+	var part_rot: int = posmod(int(part.get("rot", 0)), 4)
+	var local_dir: Vector2 = C.facing(part_rot)
+	var aim_dir: Vector2 = xf.basis_xform(local_dir)
+	if aim_dir.length_squared() < 0.000001:
+		aim_dir = Vector2.RIGHT
+	aim_dir = aim_dir.normalized()
+	var follow_v: Variant = Settings.get_value("pilot_turrets_follow_mouse") if Settings != null else null
+	var follow_mouse: bool = true if follow_v == null else bool(follow_v)
+	# Crew gunner aiming: while the Gunner crew member is firing, shots track their target.
+	if vessel != null and vessel.has_meta("gunner_aim_pos") and Game.player != null and is_instance_valid(Game.player):
+		var gv: Variant = vessel.get_meta("gunner_aim_pos")
+		if gv is Vector2 and Game.player.get("vessel") == vessel:
+			var to_gun: Vector2 = (gv as Vector2) - mount_pos
+			if to_gun.length_squared() > AIM_MIN_DIST_SQ:
+				aim_dir = to_gun.normalized()
+				follow_mouse = false
+	# Player-piloted weapons track the mouse cursor like turrets (Settings: "Turrets follow
+	# cursor", on by default in play; headless/tests keep deterministic hull-facing fire).
+	if follow_mouse and DisplayServer.get_name() != "headless" and _player_pilots(vessel):
+		if not bool(part.get("no_track", false)):
+			var to_mouse: Vector2 = Game.world_mouse() - mount_pos
+			if to_mouse.length_squared() > AIM_MIN_DIST_SQ:
+				aim_dir = to_mouse.normalized()
+	return aim_dir
+
+## Recomputes every weapon's vessel-local aim angle for this tick and publishes it as vessel meta
+## "turret_aim_local" ({uid: angle}). Runs every physics tick, not only when a shot fires, and
+## prunes uids for destroyed/removed parts (the rebuilt weapon list is the source of truth).
+func _update_turret_aim() -> void:
+	if vessel == null or not is_instance_valid(vessel):
+		return
+	var aim_local: Dictionary = {}
+	var design: ShipDesign = vessel.design
+	if design != null and not weapons.is_empty():
+		var xf: Transform2D = vessel.global_transform
+		for w: Dictionary in weapons:
+			var uid: int = int(w["uid"])
+			if not design.parts.has(uid):
+				continue
+			var part: Dictionary = design.parts[uid]
+			var mount_pos: Vector2 = vessel.part_world_pos(uid)
+			var aim_dir: Vector2 = aim_dir_for(part, mount_pos, xf)
+			aim_local[uid] = local_aim_angle(xf, aim_dir)
+	var old_v: Variant = vessel.get_meta(AIM_META) if vessel.has_meta(AIM_META) else null
+	var old: Dictionary = old_v if old_v is Dictionary else {}
+	var changed: bool = old.size() != aim_local.size()
+	if not changed:
+		for k_v: Variant in aim_local:
+			if not old.has(k_v):
+				changed = true
+				break
+			if absf(angle_difference(float(old[k_v]), float(aim_local[k_v]))) > 0.0002:
+				changed = true
+				break
+	vessel.set_meta(AIM_META, aim_local)
+	if changed and vessel.has_method("refresh_visuals"):
+		vessel.call("refresh_visuals")
+
 func _physics_process(delta: float) -> void:
 	if vessel == null or not is_instance_valid(vessel):
 		return
 	_clock += delta
 	if _dirty:
 		_rebuild()
+	# Visual aim is refreshed every tick (including cooldown / idle / empty weapon list so removed
+	# uids are pruned) and uses the exact same direction helper as firing below.
+	_update_turret_aim()
 	if vessel.design == null or vessel.is_derelict or weapons.is_empty():
 		# Still track slot edges so toggles do not fire spuriously after a rebuild.
 		_update_slot_prev(vessel.control.get("fire", {}))
@@ -273,31 +371,9 @@ func _physics_process(delta: float) -> void:
 
 		# Muzzle, facing, inherit, spec.
 		var part_rot: int = posmod(int(part.get("rot", 0)), 4)
-		var local_dir: Vector2 = C.facing(part_rot)
 		var xf: Transform2D = vessel.global_transform
-		var aim_dir: Vector2 = xf.basis_xform(local_dir)
-		if aim_dir.length_squared() < 0.000001:
-			aim_dir = Vector2.RIGHT
-		aim_dir = aim_dir.normalized()
 		var mount_pos: Vector2 = vessel.part_world_pos(uid)
-		# Player-piloted weapons track the mouse cursor like turrets (Settings: "Turrets follow
-		# cursor", on by default in play; headless/tests keep deterministic hull-facing fire).
-		var follow_v: Variant = Settings.get_value("pilot_turrets_follow_mouse") if Settings != null else null
-		var follow_mouse: bool = true if follow_v == null else bool(follow_v)
-		# Crew gunner aiming: while the Gunner crew member is firing, shots track their target.
-		if vessel.has_meta("gunner_aim_pos") and Game.player != null and is_instance_valid(Game.player):
-			var gv: Variant = vessel.get_meta("gunner_aim_pos")
-			if gv is Vector2 and Game.player.get("vessel") == vessel:
-				var to_gun: Vector2 = (gv as Vector2) - mount_pos
-				if to_gun.length_squared() > 25.0:
-					aim_dir = to_gun.normalized()
-					follow_mouse = false
-		if follow_mouse and DisplayServer.get_name() != "headless" and Game.player != null and is_instance_valid(Game.player):
-			var pv: Variant = Game.player.get("vessel")
-			if pv == vessel and not bool(part.get("no_track", false)):
-				var to_mouse: Vector2 = Game.world_mouse() - mount_pos
-				if to_mouse.length_squared() > 25.0:
-					aim_dir = to_mouse.normalized()
+		var aim_dir: Vector2 = aim_dir_for(part, mount_pos, xf)
 		var muzzle: Vector2 = mount_pos
 		var def_id: String = str(part.get("def", ""))
 		var psize: Vector2i = DB.part_size(def_id, part_rot)
