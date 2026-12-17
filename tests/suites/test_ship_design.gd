@@ -10,6 +10,7 @@ func run(t: TestCtx) -> void:
 	_test_garbage(t)
 	_test_blueprints(t)
 	_test_examples(t)
+	_test_mobile_defaults(t)
 	_test_clone_extract(t)
 	_test_large(t)
 
@@ -613,6 +614,243 @@ func _test_examples(t: TestCtx) -> void:
 	t.gt(float(holes), 0.0, "wreck has holes in its bounding box")
 	var allfx := ExampleDesigns.all()
 	t.eq(allfx.size(), 8, "ExampleDesigns.all has 8 designs (including the roomy Pathfinder)")
+
+# --- Nimbatus-style all-direction defaults regression ----------------------------------------
+
+func _part_def_count(d: ShipDesign) -> Dictionary:
+	var out: Dictionary = {}
+	for uid_v: Variant in d.parts:
+		var def_id := str((d.parts[uid_v] as Dictionary).get("def", ""))
+		out[def_id] = int(out.get(def_id, 0)) + 1
+	return out
+
+func _core_room_reachable(inter: ShipInterior, core_room: int) -> Array:
+	var reached: Dictionary = {}
+	if core_room < 0 or not inter.rooms.has(core_room):
+		return []
+	var queue: Array[int] = [core_room]
+	reached[core_room] = true
+	var head := 0
+	var adj: Dictionary = {}
+	for dr_v: Variant in inter.doors:
+		var dr: Door = dr_v as Door
+		if dr.room_a < 0 or dr.room_b < 0:
+			continue
+		if not adj.has(dr.room_a):
+			adj[dr.room_a] = []
+		if not adj.has(dr.room_b):
+			adj[dr.room_b] = []
+		(adj[dr.room_a] as Array).append(dr.room_b)
+		(adj[dr.room_b] as Array).append(dr.room_a)
+	while head < queue.size():
+		var cur: int = queue[head]
+		head += 1
+		for nb_v: Variant in (adj.get(cur, []) as Array):
+			var nb := int(nb_v)
+			if not reached.has(nb):
+				reached[nb] = true
+				queue.append(nb)
+	return queue
+
+func _test_mobile_defaults(t: TestCtx) -> void:
+	var mobile: Dictionary = {
+		"starter_ship": ExampleDesigns.starter_ship(),
+		"pathfinder_ship": ExampleDesigns.pathfinder_ship(),
+		"starter_drone": ExampleDesigns.starter_drone(),
+		"gunship": ExampleDesigns.gunship(),
+		"hauler": ExampleDesigns.hauler(),
+		"mothership": ExampleDesigns.mothership(),
+	}
+	var min_rcs: Dictionary = {
+		"starter_ship": 2,
+		"pathfinder_ship": 4,
+		"starter_drone": 2,
+		"gunship": 7,
+		"hauler": 2,
+		"mothership": 8,
+	}
+	var min_rooms: Dictionary = {
+		"starter_ship": 5,
+		"pathfinder_ship": 7,
+	}
+	for nm_v: Variant in mobile:
+		var nm := str(nm_v)
+		var d: ShipDesign = mobile[nm_v]
+		var val := d.validate()
+		t.ok(val.ok, "%s default validates (%s)" % [nm, str(val.errors)])
+		t.ok((val.warnings as Array).is_empty(), "%s default validates with no warnings (%s)" % [nm, str(val.warnings)])
+		var s := d.compute_stats()
+		var fwd := float(s["thrust_fwd"])
+		var back := float(s["thrust_back"])
+		var left := float(s["thrust_left"])
+		var right := float(s["thrust_right"])
+		# True thrust coverage in all four directions, balanced left/right, forward meaningful.
+		t.gt(fwd, 6000.0, "%s has strong forward thrust (%.0f)" % [nm, fwd])
+		t.gt(back, 4000.0, "%s has real reverse thrust (%.0f)" % [nm, back])
+		t.gt(left, 4000.0, "%s has real left thrust (%.0f)" % [nm, left])
+		t.gt(right, 4000.0, "%s has real right thrust (%.0f)" % [nm, right])
+		t.approx(left, right, 0.001, "%s left/right thrust is symmetric (%.0f/%.0f)" % [nm, left, right])
+		t.approx(back, left, 0.001, "%s reverse/lateral thrust is balanced (%.0f/%.0f)" % [nm, back, left])
+		t.gt(fwd, back * 1.5, "%s forward stays clearly strongest (%.0f vs %.0f)" % [nm, fwd, back])
+		t.gt(back / fwd, 0.28, "%s reverse/lateral keeps meaningful authority (%.0f%% of forward)" % [nm, back / fwd * 100.0])
+
+		# Design parts: RCS quads plus real directional engine(s).
+		var counts := _part_def_count(d)
+		var rcs_n := int(counts.get("rcs", 0))
+		t.ok(rcs_n >= int(min_rcs[nm]), "%s carries enough RCS quads (%d >= %d)" % [nm, rcs_n, int(min_rcs[nm])])
+		var dir_n := int(counts.get("thruster_s", 0)) + int(counts.get("thruster_m", 0)) + int(counts.get("thruster_l", 0))
+		t.gt(float(dir_n), 0.0, "%s carries directional engine(s)" % nm)
+
+		# No fly-by-wire reliance: the ship's own omni/directional parts cover the full
+		# reverse/lateral authority the vessel would otherwise vector from the main engines.
+		var main_total := 0.0
+		var natural_back := 0.0
+		var natural_left := 0.0
+		var natural_right := 0.0
+		for uid_v: Variant in d.parts:
+			var pd: Dictionary = d.parts[uid_v]
+			var def: Dictionary = DB.part(str(pd.get("def", "")))
+			var th := float(def.get("thrust", 0.0))
+			if th <= 0.0:
+				continue
+			if bool(def.get("omni", false)):
+				natural_back += th
+				natural_left += th
+				natural_right += th
+			else:
+				main_total += th
+				match posmod(int(pd.get("rot", 0)), 4):
+					1:
+						natural_right += th
+					2:
+						natural_back += th
+					3:
+						natural_left += th
+		t.gt(main_total, 0.0, "%s has directional main thrust" % nm)
+		t.ok(natural_back >= Vessel.MANEUVER_REVERSE_FRACTION * main_total - 0.001,
+			"%s reverse is real part thrust, not fly-by-wire fill (%0.f >= %.0f)" % [nm, natural_back, Vessel.MANEUVER_REVERSE_FRACTION * main_total])
+		t.ok(natural_left >= Vessel.MANEUVER_LATERAL_FRACTION * main_total - 0.001,
+			"%s left strafe is real part thrust (%0.f >= %.0f)" % [nm, natural_left, Vessel.MANEUVER_LATERAL_FRACTION * main_total])
+		t.ok(natural_right >= Vessel.MANEUVER_LATERAL_FRACTION * main_total - 0.001,
+			"%s right strafe is real part thrust (%0.f >= %.0f)" % [nm, natural_right, Vessel.MANEUVER_LATERAL_FRACTION * main_total])
+
+		# RCS quads sit balanced above/below the hull centreline (top/bottom symmetry, <=1 skew).
+		var bounds := d.bounds()
+		var mid_y := float(bounds.position.y) + float(bounds.size.y) * 0.5
+		var top_n := 0
+		var bottom_n := 0
+		for uid_v2: Variant in d.parts:
+			var pd2: Dictionary = d.parts[uid_v2]
+			if str(pd2.get("def", "")) != "rcs":
+				continue
+			var cy := float((pd2.get("cell", Vector2i.ZERO) as Vector2i).y) + 0.5
+			if cy < mid_y:
+				top_n += 1
+			elif cy > mid_y:
+				bottom_n += 1
+		t.ok(absi(top_n - bottom_n) <= 1, "%s RCS quads are balanced top/bottom (%d/%d)" % [nm, top_n, bottom_n])
+
+		# Power: every mobile default is self-powered; only the tiny legacy battery-backed
+		# starter may draw slightly above generation, and it carries a battery for it.
+		var gen := float(s["power_gen"])
+		var draw := float(s["power_draw"])
+		var bat := float(s["battery"])
+		t.gt(gen, 0.0, "%s generates power" % nm)
+		t.ok(draw <= gen * 1.25, "%s power demand is healthy vs generation (%.0f/%.0f)" % [nm, draw, gen])
+		if nm != "starter_ship":
+			t.ok(draw <= gen, "%s power_draw <= power_gen (%.0f/%.0f)" % [nm, draw, gen])
+		if draw > gen:
+			t.gt(bat, 0.0, "%s over-demand is battery-backed" % nm)
+
+		# Heat: radiators cover idle reactors + a full diagonal burn of every thruster
+		# (directional thrusters push on the requested axis; omni RCS fires two axes on diagonal).
+		var worst_heat := 0.0
+		for uid_v3: Variant in d.parts:
+			var pd3: Dictionary = d.parts[uid_v3]
+			var def3: Dictionary = DB.part(str(pd3.get("def", "")))
+			if float(def3.get("power", 0.0)) > 0.0:
+				worst_heat += float(def3.get("heat", 0.0))
+			if float(def3.get("thrust", 0.0)) > 0.0:
+				var th_h := float(def3.get("heat", 0.0))
+				worst_heat += th_h * (2.0 if bool(def3.get("omni", false)) else 1.0)
+		var diss := float(s["heat_diss"])
+		t.gt(diss, 0.0, "%s has radiators" % nm)
+		t.ok(diss >= worst_heat, "%s heat dissipation covers worst-case diagonal burn (%.1f >= %.1f)" % [nm, diss, worst_heat])
+		t.gt(float(s["heat_cap"]), 0.0, "%s has thermal buffer" % nm)
+
+		# Interiors: valid walkable core room reachable, every doored room connected to it.
+		var v := Vessel.new()
+		v.setup(d, {})
+		var inter := v.get_interior()
+		t.ok(inter != null and inter.rooms.size() >= int(min_rooms.get(nm, 1)),
+			"%s interior has walkable rooms (%d)" % [nm, inter.rooms.size() if inter != null else 0])
+		if inter != null:
+			var core_room := -1
+			for uid_v4: Variant in d.parts:
+				var def4: Dictionary = DB.part(str((d.parts[uid_v4] as Dictionary).get("def", "")))
+				if str(def4.get("core", "")) == "pilot":
+					core_room = int(inter.part_room.get(int(uid_v4), -1))
+					break
+			if core_room >= 0:
+				var reached := _core_room_reachable(inter, core_room)
+				var bad_rooms: Array[int] = []
+				for rid_v: Variant in inter.rooms:
+					var rid := int(rid_v)
+					if reached.has(rid):
+						continue
+					var has_door := false
+					for dr_v: Variant in inter.doors:
+						var dr: Door = dr_v as Door
+						if (dr.room_a == rid or dr.room_b == rid) and dr.room_a >= 0 and dr.room_b >= 0:
+							has_door = true
+							break
+					if has_door:
+						bad_rooms.append(rid)
+				t.eq(bad_rooms.size(), 0, "%s every doored room is reachable from the core room (%s)" % [nm, str(bad_rooms)])
+			else:
+				t.gt(float(inter.rooms.size()), 0.0, "%s has walkable interior rooms" % nm)
+		v.free()
+
+	# Structural cells and roles relied on by docking/EVA/tutorial/UI tests.
+	var pf := ExampleDesigns.pathfinder_ship()
+	t.eq(pf.bounds(), Rect2i(0, 0, 14, 9), "Pathfinder keeps its 14x9 bounds")
+	t.eq(str(pf.get_part(pf.part_at(Vector2i(3, 6))).get("def", "")), "airlock", "Pathfinder airlock stays at (3,6)")
+	t.eq(int(pf.get_part(pf.part_at(Vector2i(3, 6))).get("rot", -1)), 1, "Pathfinder airlock keeps rot 1")
+	t.eq(str(pf.get_part(pf.part_at(Vector2i(8, 6))).get("def", "")), "docking_clamp", "Pathfinder docking clamp stays at (8,6)")
+	t.eq(int(pf.get_part(pf.part_at(Vector2i(8, 6))).get("rot", -1)), 1, "Pathfinder docking clamp keeps rot 1")
+	t.eq(str(pf.get_part(pf.part_at(Vector2i(1, 4))).get("def", "")), "warp_drive", "Pathfinder keeps its loaner warp drive at (1,4)")
+	t.eq(str(pf.get_part(pf.part_at(Vector2i(10, 4))).get("def", "")), "cockpit", "Pathfinder keeps cockpit at (10,4)")
+	t.eq(str(pf.get_part(pf.part_at(Vector2i(12, 4))).get("def", "")), "sensor", "Pathfinder keeps sensor at (12,4)")
+	var pf_gun := pf.part_at(Vector2i(13, 4))
+	t.eq(str(pf.get_part(pf_gun).get("def", "")), "wpn_pulse", "Pathfinder keeps pulse laser at (13,4)")
+	t.eq(str(pf.get_part(pf_gun).get("key", "")), "part_1", "Pathfinder pulse laser stays bound to part_1")
+
+	var st_ship := ExampleDesigns.starter_ship()
+	t.eq(st_ship.bounds(), Rect2i(0, 0, 7, 3), "starter keeps its 7x3 bounds (camera radius)")
+	t.eq(str(st_ship.get_part(st_ship.part_at(Vector2i(6, 2))).get("def", "")), "docking_clamp", "starter docking clamp stays at (6,2)")
+	t.eq(int(st_ship.get_part(st_ship.part_at(Vector2i(6, 2))).get("rot", -1)), 0, "starter clamp keeps rot 0")
+	t.eq(str(st_ship.get_part(st_ship.part_at(Vector2i(5, 0))).get("def", "")), "wpn_pulse", "starter pulse laser stays at (5,0)")
+	t.eq(str(st_ship.get_part(st_ship.part_at(Vector2i(5, 0))).get("key", "")), "part_1", "starter pulse laser stays bound to part_1")
+	t.eq(str(st_ship.get_part(st_ship.part_at(Vector2i(6, 0))).get("def", "")), "sensor", "starter sensor stays at (6,0)")
+	t.eq(str(st_ship.get_part(st_ship.part_at(Vector2i(3, 1))).get("def", "")), "cockpit", "starter cockpit stays at (3,1)")
+	t.eq(str(st_ship.get_part(st_ship.part_at(Vector2i(2, 0))).get("def", "")), "battery", "starter keeps its battery at (2,0)")
+
+	# Station stays an immobile orbital hub with its south-rim docking ports; wreck stays broken.
+	var station_d := ExampleDesigns.station()
+	var st_stats := station_d.compute_stats()
+	t.eq(station_d.kind, "station", "station kind preserved")
+	t.approx(float(st_stats["thrust_fwd"]), 0.0, 1e-6, "station cannot thrust")
+	t.approx(float(st_stats["thrust_back"]), 0.0, 1e-6, "station has no reverse thrust")
+	t.approx(float(st_stats["thrust_left"]), 0.0, 1e-6, "station has no lateral thrust")
+	t.eq(int(_part_def_count(station_d).get("st_dock", 0)), 3, "station keeps all 3 docking ports")
+	for dc: Vector2i in [Vector2i(3, 9), Vector2i(6, 9), Vector2i(9, 9)]:
+		var duid := station_d.part_at(dc)
+		t.eq(str(station_d.get_part(duid).get("def", "")), "st_dock", "station st_dock stays at %s" % str(dc))
+		t.eq(int(station_d.get_part(duid).get("rot", -1)), 1, "station st_dock at %s keeps rot 1" % str(dc))
+	t.eq(str(station_d.get_part(station_d.part_at(Vector2i(7, 4))).get("def", "")), "st_core", "station core stays at (7,4)")
+	var wreck_d := ExampleDesigns.wreck()
+	t.ok(not wreck_d.validate().ok, "wreck stays intentionally invalid")
+	t.eq(wreck_d.core_uids().size(), 0, "wreck stays core-less")
 
 func _test_clone_extract(t: TestCtx) -> void:
 	var d := _blank()

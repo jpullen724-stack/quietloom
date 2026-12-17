@@ -2,6 +2,10 @@ class_name ExampleDesigns
 extends RefCounted
 ## Built-in example ships. Every builder returns a valid design through add_part()
 ## (except wreck(), which is intentionally damaged and core-less).
+##
+## Mobile defaults follow a Nimbatus-style all-direction layout: a balanced main engine
+## (or cluster) paired with RCS quads around the hull so forward, reverse, left, right and
+## rotation are all real part thrust (no fly-by-wire vectoring needed for basic movement).
 
 static func all() -> Dictionary:
 	return {
@@ -49,7 +53,9 @@ static func _mod(id: String, n: int = 1) -> Dictionary:
 static func starter_ship() -> ShipDesign:
 	var d := _design("Wren-class Starter", "ship", 0)
 	_put(d, "radiator", 0, 0)
-	_put(d, "hull_wedge", 1, 0)
+	# Symmetric top/bottom RCS quad pair around the reactor/cockpit row: real reverse/strafe
+	# authority on top of the main engine (Nimbatus-style all-direction starter).
+	_put(d, "rcs", 1, 0, 0)
 	_put(d, "battery", 2, 0)
 	_put(d, "hull", 3, 0)
 	_put(d, "solar", 4, 0)
@@ -80,13 +86,15 @@ static func starter_ship() -> ShipDesign:
 
 # --- pathfinder (roomy campaign starter) ----------------------------------------------------
 
-## "Kestrel" Pathfinder: a Nimbatus-inspired modular build with a forked engine cluster around
-## a central warp core, a low single-cell corridor spine, swept solar outrigger pods held off
-## the hull by exposed trusses, a glass-cockpit nose with sensor + pulse laser, ventral airlock
-## and docking clamp arms, and compact reactor/cargo/quarters pods.
+## "Kestrel" Pathfinder: a Nimbatus-inspired modular build with a central warp core, a low
+## single-cell corridor spine, swept solar outrigger pods held off the hull by exposed trusses,
+## a glass-cockpit nose with sensor + pulse laser, ventral airlock and docking clamp arms, and
+## compact reactor/cargo/quarters pods. Thrust is genuinely omnidirectional: twin main engines
+## on the centreline plus top/bottom symmetric RCS quads at the rear corners (forward, reverse
+## and lateral are all real part thrust, with no fly-by-wire fill needed).
 static func pathfinder_ship() -> ShipDesign:
 	var d := _design("Wren-class Pathfinder", "ship", 0)
-	# --- dorsal solar outrigger pod (y=0..1) held off the hull by two trusses (y=2) ---
+	# --- dorsal solar outrigger pod (y=0..1) held off the hull by trusses (y=2) ---
 	_put(d, "fuel_tank", 3, 0)
 	_put(d, "solar", 4, 0)
 	_put(d, "solar", 5, 0)
@@ -97,11 +105,13 @@ static func pathfinder_ship() -> ShipDesign:
 	_put(d, "radiator", 5, 1)
 	_put(d, "strut", 6, 1)
 	_put(d, "armor", 7, 1)
-	_put(d, "strut", 4, 2)
+	# One truss becomes a solar panel (power margin for the RCS quads) and the mirrored ventral
+	# truss becomes a radiator (heat margin for all-direction burns); both stay solid/structural.
+	_put(d, "solar", 4, 2)
 	_put(d, "strut", 6, 2)
-	# --- upper fuselage (y=3) ---
-	_put(d, "thruster_s", 0, 3, 0)
-	_put(d, "armor", 1, 3)
+	# --- upper fuselage (y=3): rear RCS quads replace the old forward-only small thruster pods ---
+	_put(d, "rcs", 0, 3, 0)
+	_put(d, "rcs", 1, 3, 0)
 	_put(d, "armor", 2, 3)
 	_put(d, "hull", 3, 3)
 	_put(d, "quarters", 4, 3)
@@ -110,7 +120,7 @@ static func pathfinder_ship() -> ShipDesign:
 	_put(d, "reactor_s", 8, 3)
 	_put(d, "radiator", 9, 3)
 	_put(d, "hull_wedge", 10, 3, 0)
-	# --- main spine (y=4): forked main engines, warp core, corridor, cockpit, sensor, gun ---
+	# --- main spine (y=4): twin main engines, warp core, corridor, cockpit, sensor, gun ---
 	_put(d, "thruster_m", 0, 4, 0)
 	_put(d, "warp_drive", 1, 4)
 	_put(d, "hull", 3, 4)
@@ -137,12 +147,12 @@ static func pathfinder_ship() -> ShipDesign:
 	_put(d, "gyro", 10, 5)
 	_put(d, "shield_s", 11, 5)
 	_put(d, "hull_wedge", 12, 5, 1)
-	# --- ventral engines, hatches, trusses (y=6) ---
-	_put(d, "thruster_s", 0, 6, 0)
-	_put(d, "armor", 1, 6)
+	# --- ventral RCS quads, hatches, trusses (y=6) ---
+	_put(d, "rcs", 0, 6, 0)
+	_put(d, "rcs", 1, 6, 0)
 	_put(d, "armor", 2, 6)
 	_put(d, "airlock", 3, 6, 1)
-	_put(d, "strut", 4, 6)
+	_put(d, "radiator", 4, 6)
 	_put(d, "strut", 6, 6)
 	_put(d, "docking_clamp", 8, 6, 1)
 	# --- ventral solar outrigger pod (y=7..8) ---
@@ -158,9 +168,12 @@ static func pathfinder_ship() -> ShipDesign:
 
 static func starter_drone() -> ShipDesign:
 	var d := _design("Gnat Drone", "drone", 5)
+	# Top/bottom symmetric RCS quads flank the small rear thruster. A second radiator fills the
+	# free nose-top cell (same bounds) so even a full diagonal burn never accumulates heat.
 	_put(d, "rcs", 1, 0, 0)
 	_put(d, "reactor_s", 2, 0)
 	_put(d, "radiator", 3, 0)
+	_put(d, "radiator", 4, 0)
 
 	_put(d, "thruster_s", 0, 1, 0)
 	_put(d, "hull", 1, 1)
@@ -184,8 +197,15 @@ static func starter_drone() -> ShipDesign:
 
 static func gunship() -> ShipDesign:
 	var d := _design("Bulwark Gunship", "ship", 4)
-	# row 5
-	_put(d, "thruster_l", 0, 4, 0)
+	# Nimbatus-style gunship: one heavy centreline-ish main engine at the upper rear plus seven
+	# RCS quads spread across the top row and rear-lower corner. Forward/reverse/lateral are all
+	# real thrust; the two top radiators and corner armor become RCS while five radiators remain
+	# (60/s dissipation still exceeds a full diagonal burn's 57/s heat).
+	# row 5 (rear-lower RCS cluster + radiators + cargo/weapons)
+	_put(d, "rcs", 0, 4, 0)
+	_put(d, "rcs", 1, 4, 0)
+	_put(d, "rcs", 0, 5, 0)
+	_put(d, "rcs", 1, 5, 0)
 	_put(d, "radiator", 2, 5)
 	_put(d, "radiator", 3, 5)
 	_put(d, "radiator", 4, 5)
@@ -215,12 +235,12 @@ static func gunship() -> ShipDesign:
 	_put(d, "hull", 6, 1)
 	_put(d, "wpn_railgun", 7, 1, 0, [_mod("pierce", 1), _mod("overcharge", 1)])
 	_put(d, "hull", 8, 1)
-	# row 0
-	_put(d, "armor", 0, 0)
+	# row 0 (top-edge RCS quads replace corner armor and two radiators)
+	_put(d, "rcs", 0, 0, 0)
 	_put(d, "radiator", 1, 0)
-	_put(d, "radiator", 2, 0)
+	_put(d, "rcs", 2, 0, 0)
 	_put(d, "hull", 3, 0)
-	_put(d, "radiator", 4, 0)
+	_put(d, "rcs", 4, 0, 0)
 	_put(d, "hull", 5, 0)
 	_put(d, "wpn_autocannon", 6, 0, 0, [_mod("fire", 1)])
 	_put(d, "wpn_pulse", 7, 0, 0, [_mod("homing", 1), _mod("overcharge", 1)])
@@ -231,6 +251,9 @@ static func gunship() -> ShipDesign:
 
 static func hauler() -> ShipDesign:
 	var d := _design("Mule Hauler", "ship", 3)
+	# Nimbatus-style cargo hauler: one workhorse main engine + two RCS quads (one in the lower
+	# rear engine bay, one in the free nose-top corner) give balanced all-direction thrust while
+	# keeping the shield, fuel tank, battery, sensor and 320 cargo untouched.
 	# row 0
 	_put(d, "radiator", 0, 0)
 	_put(d, "hull", 1, 0)
@@ -239,6 +262,7 @@ static func hauler() -> ShipDesign:
 	_put(d, "hull", 5, 0)
 	_put(d, "hull", 6, 0)
 	_put(d, "hull_wedge", 7, 0)
+	_put(d, "rcs", 8, 0, 0)
 	# row 1
 	_put(d, "thruster_m", 0, 1, 0)
 	_put(d, "radiator", 1, 1)
@@ -248,7 +272,7 @@ static func hauler() -> ShipDesign:
 	_put(d, "hull", 7, 1)
 	_put(d, "sensor", 8, 1)
 	# row 2
-	_put(d, "thruster_m", 0, 2, 0)
+	_put(d, "rcs", 0, 2, 0)
 	_put(d, "hull", 1, 2)
 	_put(d, "cargo_l", 2, 2)
 	_put(d, "reactor_l", 4, 2)
@@ -267,10 +291,13 @@ static func hauler() -> ShipDesign:
 
 static func mothership() -> ShipDesign:
 	var d := _design("Loom Mothership", "mothership", 6)
-	# engines at the back
-	_put(d, "thruster_l", 0, 0, 0)
+	# Engines at the back: a central heavy engine flanked top and bottom by symmetric 2x2 RCS
+	# quad blocks (Nimbatus-style all-direction carrier) instead of three forward-only engines.
+	for cx in 2:
+		for cy in 2:
+			_put(d, "rcs", cx, cy, 0)
+			_put(d, "rcs", cx, 4 + cy, 0)
 	_put(d, "thruster_l", 0, 2, 0)
-	_put(d, "thruster_l", 0, 4, 0)
 	# reactors
 	_put(d, "reactor_l", 2, 0)
 	_put(d, "reactor_l", 2, 5)

@@ -1,7 +1,9 @@
 extends RefCounted
-## Fly-by-wire movement tests: forward-only hulls can reverse and strafe without turning around,
-## forward thrust stays strongest, power/heat stay bounded, disabled/frozen/neutral controls stay
-## safe, turning still works, and the tutorial/controls guidance explains the scheme.
+## Movement tests: Nimbatus-style default ships have real all-direction thrust (RCS quads around
+## balanced hulls), forward thrust stays strongest, reverse/lateral need no turning around or
+## hull flip, power/heat stay bounded under every burn, disabled/frozen/neutral controls stay
+## safe, turning still works, the legacy forward-only fly-by-wire fallback still works for
+## synthetic one-direction designs, and tutorial/controls guidance explains the scheme.
 
 var _orig_assist: Variant = true
 
@@ -10,7 +12,8 @@ func run(t: TestCtx) -> void:
 	_orig_assist = Settings.get_value("flight_assist")
 	Settings.set_value("flight_assist", true, false)
 	await _test_pathfinder_maneuvering(t)
-	await _test_forward_only_examples(t)
+	await _test_mobile_examples(t)
+	await _test_all_defaults_sustained(t)
 	await _test_power_and_heat_scaling(t)
 	await _test_disabled_and_neutral(t)
 	await _test_frozen_vessel(t)
@@ -90,9 +93,10 @@ func _test_pathfinder_maneuvering(t: TestCtx) -> void:
 	var d := ExampleDesigns.pathfinder_ship()
 	var st := d.compute_stats()
 	t.gt(float(st.get("thrust_fwd", 0.0)), 10000.0, "Pathfinder has strong forward thrust")
-	t.approx(float(st.get("thrust_back", 0.0)), 0.0, 1e-6, "Pathfinder has no built-in reverse thrusters (forward-only baseline)")
-	t.approx(float(st.get("thrust_left", 0.0)), 0.0, 1e-6, "Pathfinder has no built-in left thrusters")
-	t.approx(float(st.get("thrust_right", 0.0)), 0.0, 1e-6, "Pathfinder has no built-in right thrusters")
+	t.gt(float(st.get("thrust_back", 0.0)), 4000.0, "Pathfinder has built-in reverse RCS thrust (all-direction design)")
+	t.gt(float(st.get("thrust_left", 0.0)), 4000.0, "Pathfinder has built-in left RCS thrust")
+	t.gt(float(st.get("thrust_right", 0.0)), 4000.0, "Pathfinder has built-in right RCS thrust")
+	t.approx(float(st.get("thrust_left", 0.0)), float(st.get("thrust_right", 0.0)), 1e-6, "Pathfinder lateral thrust is left/right symmetric")
 
 	var w := _world(t)
 	var v := _spawn(w, d, {"pos": Vector2(0, 0), "team": C.TEAM_PLAYER})
@@ -109,25 +113,31 @@ func _test_pathfinder_maneuvering(t: TestCtx) -> void:
 	t.lt(absf(float(rev["right"])), 5.0, "reverse thrust has no sideways drift")
 	t.lt(float(rev["rot"]), 0.01, "reverse thrust does not rotate/flip the hull (rot %.5f)" % float(rev["rot"]))
 	t.lt(float(rev["max_ang"]), 0.02, "reverse thrust adds no spin (max |w| %.5f)" % float(rev["max_ang"]))
-	t.ok(bool(rev["plumes"]) and bool(rev["levels"]), "reverse vectoring lights engine plumes/activity")
+	t.ok(bool(rev["plumes"]) and bool(rev["levels"]), "reverse RCS jets light plumes/activity")
 
 	var right := await _hold_thrust(t, v, Vector2(0, 1), 90)
 	t.gt(float(right["right"]), 12.0, "Pathfinder strafes right on strafe_right")
 	t.lt(absf(float(right["fwd"])), 5.0, "strafe right does not thrust forward/back")
 	t.lt(float(right["rot"]), 0.01, "strafe right does not rotate the hull (rot %.5f)" % float(right["rot"]))
 	t.lt(float(right["max_ang"]), 0.02, "strafe right adds no spin (max |w| %.5f)" % float(right["max_ang"]))
+	t.ok(bool(right["plumes"]) and bool(right["levels"]), "right RCS jets light plumes/activity")
 
 	var left := await _hold_thrust(t, v, Vector2(0, -1), 90)
 	t.lt(float(left["right"]), -12.0, "Pathfinder strafes left on strafe_left")
 	t.lt(absf(float(left["fwd"])), 5.0, "strafe left does not thrust forward/back")
 	t.lt(float(left["rot"]), 0.01, "strafe left does not rotate the hull (rot %.5f)" % float(left["rot"]))
 	t.lt(float(left["max_ang"]), 0.02, "strafe left adds no spin (max |w| %.5f)" % float(left["max_ang"]))
+	t.ok(bool(left["plumes"]) and bool(left["levels"]), "left RCS jets light plumes/activity")
 
-	# Forward stays clearly strongest; reverse/lateral sit near the fly-by-wire fractions.
+	# Forward stays clearly strongest; reverse/lateral velocities match the ship's own built-in
+	# thrust_back/thrust_fwd ratio (real RCS thrust, not the 45%/40% fly-by-wire fallback).
 	t.gt(float(fwd["v_fwd"]), absf(float(rev["v_fwd"])) * 1.5 + 10.0, "forward is much faster than reverse")
 	t.gt(float(fwd["v_fwd"]), absf(float(right["v_right"])) * 1.5 + 10.0, "forward is much faster than strafe")
-	t.approx(absf(float(rev["v_fwd"])) / maxf(float(fwd["v_fwd"]), 0.001), Vessel.MANEUVER_REVERSE_FRACTION, 0.06, "reverse speed is ~45%% of forward")
-	t.approx(absf(float(right["v_right"])) / maxf(float(fwd["v_fwd"]), 0.001), Vessel.MANEUVER_LATERAL_FRACTION, 0.06, "strafe speed is ~40%% of forward")
+	var builtin_ratio := float(st.get("thrust_back", 0.0)) / maxf(float(st.get("thrust_fwd", 0.001)), 0.001)
+	t.gt(builtin_ratio, 0.30, "Pathfinder's built-in reverse keeps substantial authority (%.0f%% of forward)" % (builtin_ratio * 100.0))
+	t.approx(absf(float(rev["v_fwd"])) / maxf(float(fwd["v_fwd"]), 0.001), builtin_ratio, 0.06, "reverse speed matches real thrust_back/thrust_fwd")
+	t.approx(absf(float(right["v_right"])) / maxf(float(fwd["v_fwd"]), 0.001), builtin_ratio, 0.06, "strafe speed matches real RCS/thrust_fwd")
+	t.approx(absf(float(left["v_right"])) / maxf(float(fwd["v_fwd"]), 0.001), builtin_ratio, 0.06, "left strafe matches right/reverse authority")
 
 	# Returning to neutral clears thrust and plumes completely: after the release frame the ship
 	# coasts exactly (zero acceleration) and shows no thruster activity.
@@ -141,16 +151,29 @@ func _test_pathfinder_maneuvering(t: TestCtx) -> void:
 	t.ok(v._thrust_levels.is_empty(), "thruster activity clears at neutral")
 	await _free_world(t, w)
 
-func _test_forward_only_examples(t: TestCtx) -> void:
+func _test_mobile_examples(t: TestCtx) -> void:
+	# Every non-Pathfinder mobile default flies in all four directions without turning around;
+	# forward stays stronger than reverse/lateral and RCS jets handle reverse/strafe.
 	var cases: Array = [
-		["Hauler", ExampleDesigns.hauler(), 0.02],
-		["Starter", ExampleDesigns.starter_ship(), 0.02],
+		["Starter", ExampleDesigns.starter_ship()],
+		["Gnat Drone", ExampleDesigns.starter_drone()],
+		["Gunship", ExampleDesigns.gunship()],
+		["Hauler", ExampleDesigns.hauler()],
+		["Mothership", ExampleDesigns.mothership()],
 	]
 	for entry_v: Variant in cases:
 		var entry: Array = entry_v
 		var label := str(entry[0])
 		var d: ShipDesign = entry[1]
-		var rot_limit: float = float(entry[2])
+		var st := d.compute_stats()
+		var val := d.validate()
+		t.ok(val.ok, "%s default validates for flight (%s)" % [label, str(val.errors)])
+		t.gt(float(st.get("thrust_fwd", 0.0)), 6000.0, "%s has strong forward thrust" % label)
+		t.gt(float(st.get("thrust_back", 0.0)), 4000.0, "%s has built-in reverse thrust" % label)
+		t.gt(float(st.get("thrust_left", 0.0)), 4000.0, "%s has built-in left thrust" % label)
+		t.gt(float(st.get("thrust_right", 0.0)), 4000.0, "%s has built-in right thrust" % label)
+		t.approx(float(st.get("thrust_left", 0.0)), float(st.get("thrust_right", 0.0)), 1e-6, "%s lateral thrust is symmetric" % label)
+		var rot_limit := 0.02
 		var w := _world(t)
 		var v := _spawn(w, d, {"pos": Vector2(0, 0), "team": C.TEAM_PLAYER})
 		await t.step(2)
@@ -162,11 +185,59 @@ func _test_forward_only_examples(t: TestCtx) -> void:
 		t.lt(float(rev["fwd"]), -6.0, "%s backs away without turning around" % label)
 		t.gt(float(right["right"]), 6.0, "%s slides right without turning" % label)
 		t.lt(float(left["right"]), -6.0, "%s slides left without turning" % label)
+		t.lt(absf(float(right["fwd"])), 5.0, "%s strafe right has no forward/back drift" % label)
+		t.lt(absf(float(left["fwd"])), 5.0, "%s strafe left has no forward/back drift" % label)
 		t.gt(float(fwd["v_fwd"]), absf(float(rev["v_fwd"])) * 1.3, "%s forward stays stronger than reverse" % label)
 		t.gt(float(fwd["v_fwd"]), absf(float(right["v_right"])) * 1.3, "%s forward stays stronger than strafe" % label)
 		t.lt(float(rev["rot"]), rot_limit, "%s reverse keeps its heading (rot %.4f)" % [label, float(rev["rot"])])
 		t.lt(float(right["rot"]), rot_limit, "%s strafe right keeps its heading (rot %.4f)" % [label, float(right["rot"])])
 		t.lt(float(left["rot"]), rot_limit, "%s strafe left keeps its heading (rot %.4f)" % [label, float(left["rot"])])
+		t.ok(bool(rev["plumes"]) and bool(rev["levels"]), "%s reverse RCS jets fire" % label)
+		t.ok(bool(right["plumes"]) and bool(right["levels"]), "%s strafe RCS jets fire" % label)
+		await _free_world(t, w)
+
+func _test_all_defaults_sustained(t: TestCtx) -> void:
+	# Sustained reverse and strafe on every mobile default: real RCS burn stays powered, cools
+	# or holds heat below cap, and never damages the hull.
+	var cases: Array = [
+		["Starter", ExampleDesigns.starter_ship()],
+		["Pathfinder", ExampleDesigns.pathfinder_ship()],
+		["Gnat Drone", ExampleDesigns.starter_drone()],
+		["Gunship", ExampleDesigns.gunship()],
+		["Hauler", ExampleDesigns.hauler()],
+		["Mothership", ExampleDesigns.mothership()],
+	]
+	for entry_v: Variant in cases:
+		var label := str(entry_v[0])
+		var d: ShipDesign = entry_v[1]
+		var w := _world(t)
+		var v := _spawn(w, d, {"pos": Vector2(0, 0), "team": C.TEAM_PLAYER})
+		await t.step(2)
+		var hp0 := _hp_total(v)
+		var cap := float(v.stats.get("heat_cap", 0.0))
+		var bat := float(v.stats.get("battery", 0.0))
+		var facing := Vector2.RIGHT.rotated(v.global_rotation)
+		var right_axis := Vector2(0.0, 1.0).rotated(v.global_rotation)
+		var start := _com_world(v)
+		v.control["thrust"] = Vector2(-1, 0)
+		await t.step(120)
+		v.control["thrust"] = Vector2.ZERO
+		t.lt((_com_world(v) - start).dot(facing), -8.0, "%s sustains reverse for 2 s" % label)
+		t.gt(v.power_ratio, 0.85, "%s reverse burn stays powered (ratio %.3f)" % [label, v.power_ratio])
+		t.ok(v.heat <= cap, "%s reverse burn does not overheat (%.2f/%.2f)" % [label, v.heat, cap])
+		t.ok(is_finite(v.energy) and v.energy >= 0.0 and v.energy <= bat + 0.01, "%s energy stays in battery bounds" % label)
+		await t.step(2)
+		v.linear_velocity = Vector2.ZERO
+		v.angular_velocity = 0.0
+		start = _com_world(v)
+		v.control["thrust"] = Vector2(0, 1)
+		await t.step(120)
+		v.control["thrust"] = Vector2.ZERO
+		t.gt((_com_world(v) - start).dot(right_axis), 8.0, "%s sustains right strafe for 2 s" % label)
+		t.gt(v.power_ratio, 0.85, "%s strafe burn stays powered (ratio %.3f)" % [label, v.power_ratio])
+		t.ok(v.heat <= cap, "%s strafe burn does not overheat (%.2f/%.2f)" % [label, v.heat, cap])
+		t.ok(is_finite(v.energy) and v.energy >= 0.0 and v.energy <= bat + 0.01, "%s strafe energy stays in battery bounds" % label)
+		t.approx(_hp_total(v), hp0, 0.01, "%s sustained RCS burns cause no heat/hull damage" % label)
 		await _free_world(t, w)
 
 func _brownout_forward_only() -> ShipDesign:
@@ -180,7 +251,7 @@ func _brownout_forward_only() -> ShipDesign:
 	return d
 
 func _test_power_and_heat_scaling(t: TestCtx) -> void:
-	# Sustained reverse on the real Pathfinder must not cook or drain it.
+	# Sustained reverse RCS burn on the real Pathfinder must not cook or drain it.
 	var w := _world(t)
 	var v := _spawn(w, ExampleDesigns.pathfinder_ship(), {"pos": Vector2(0, 0), "team": C.TEAM_PLAYER})
 	await t.step(2)
@@ -194,15 +265,16 @@ func _test_power_and_heat_scaling(t: TestCtx) -> void:
 	var moved := (_com_world(v) - start).dot(facing)
 	v.control["thrust"] = Vector2.ZERO
 	t.lt(moved, -30.0, "sustained reverse keeps backing up for 3 s")
-	t.gt(v.power_ratio, 0.85, "Pathfinder reverse vectoring stays well powered (ratio %.3f)" % v.power_ratio)
-	t.ok(v.heat <= cap, "reverse vectoring does not overheat the Pathfinder (heat %.2f / cap %.2f)" % [v.heat, cap])
+	t.gt(v.power_ratio, 0.85, "Pathfinder reverse RCS burn stays well powered (ratio %.3f)" % v.power_ratio)
+	t.ok(v.heat <= cap, "reverse RCS burn does not overheat the Pathfinder (heat %.2f / cap %.2f)" % [v.heat, cap])
 	t.approx(_hp_total(v), hp0, 0.01, "sustained reverse causes no heat/hull damage")
 	t.ok(is_finite(v.energy) and v.energy >= 0.0 and v.energy <= bat + 0.01, "energy stays within battery bounds")
-	t.ok(v.energy > 0.0, "reverse vectoring leaves usable battery power")
+	t.ok(v.energy > 0.0, "reverse RCS burn leaves usable battery power")
 	await _free_world(t, w)
 
-	# Vectored thrust draws proportional power/heat: a ship that browns out at full forward
-	# throttle has enough generation for a 45%-vectored reverse burn and makes less heat.
+	# Legacy accessibility fallback for a synthetic forward-only design: vectored thrust draws
+	# proportional power/heat, so a ship that browns out at full forward throttle has enough
+	# generation for a 45%-vectored reverse burn and makes less heat.
 	var w2 := _world(t)
 	var low_design := _brownout_forward_only()
 	t.ok(low_design.validate().ok, "brownout forward-only design is valid")
