@@ -215,7 +215,7 @@ func _pick_action(p: Player, rng: RandomNumberGenerator) -> String:
 	return "thrust"
 
 func _clear_input() -> void:
-	for a: String in ["interact", "pause", "builder", "move_left", "move_right", "move_up", "move_down", "fire", "thrust_fwd", "pause_aim", "gadget", "melee"]:
+	for a: String in ["interact", "undock", "pause", "builder", "move_left", "move_right", "move_up", "move_down", "fire", "thrust_fwd", "pause_aim", "gadget", "melee"]:
 		Input.action_release(a)
 
 func _spawn_pair() -> Array:
@@ -308,14 +308,12 @@ func _do_action(action: String, rng: RandomNumberGenerator, iter: int) -> void:
 			pass
 		"undock":
 			if Boarding.is_docked(p.vessel):
-				Input.action_press("interact")
+				Input.action_press("undock")
 				await h.t.step(36)
-				Input.action_release("interact")
+				Input.action_release("undock")
 				await h.t.step(2)
 			else:
-				# Not docked: hold F does nothing harmful (it may leave the cockpit if tapped; 36
-				# frames is longer than the 0.45 s undock hold, but with no dock it is a normal tap
-				# on release -> leaves the cockpit). To keep the walk balanced, just wait.
+				# Not docked: holding U does nothing harmful.
 				await h.t.step(2)
 		"ship_destroy":
 			if p.vessel != null and is_instance_valid(p.vessel) and p.boarding != null and p.boarding.is_docking():

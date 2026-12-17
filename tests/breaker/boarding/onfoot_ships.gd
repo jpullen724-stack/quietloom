@@ -204,10 +204,10 @@ func _case_undock_from_claimed_helm() -> void:
 	h.t.eq(p.state, Player.State.PILOT, "%s: seated at the claimed helm" % label)
 	h.t.eq(p.vessel, b, "%s: player pilots the claimed ship" % label)
 	h.t.ok(ch.get_parent() == b, "%s: seated character is still a child of the claimed ship" % label)
-	# Hold F: undock the claimed ship from the old one while the character is seated in it.
-	Input.action_press("interact")
+	# Hold U: undock the claimed ship from the old one while the character is seated in it.
+	Input.action_press("undock")
 	await h.t.step(36)
-	Input.action_release("interact")
+	Input.action_release("undock")
 	await h.t.step(4)
 	h.t.eq(Boarding.is_docked(b), false, "%s: claimed ship undocked while the character sits at its helm" % label)
 	h.t.eq(Boarding.is_docked(a), false, "%s: old ship is free" % label)

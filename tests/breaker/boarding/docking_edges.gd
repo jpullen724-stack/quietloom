@@ -449,10 +449,10 @@ func _case_claim_then_undock() -> void:
 	h.t.ok(b.pilot == p.character, "%s: seated character is B.pilot" % label)
 	h.t.eq(a.pilot, null, "%s: old ship has no pilot" % label)
 	await h.check_invariants("%s seated in claimed ship" % label)
-	# Hold F to undock B from A.
-	Input.action_press("interact")
+	# Hold U to undock B from A (F is Station Services / interact).
+	Input.action_press("undock")
 	await h.t.step(36)
-	Input.action_release("interact")
+	Input.action_release("undock")
 	await h.t.step(3)
 	h.t.eq(Boarding.is_docked(b), false, "%s: claimed vessel undocked from the old ship" % label)
 	h.t.eq(b.freeze, false, "%s: claimed vessel free to fly" % label)

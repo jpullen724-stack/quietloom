@@ -97,7 +97,8 @@ func _attack_assist(t: TestCtx, w: Node) -> void:
 
 func _attack_forward_only(t: TestCtx, w: Node) -> void:
 	Settings.set_value("flight_assist", true, false)
-	# Braking while drifting forward: only a forward thruster exists, so brake must not slow the drift.
+	# Fly-by-wire reverse/lateral fill: a forward-only ship can still brake, reverse and strafe at a
+	# reduced fraction of engine thrust, applied through the centre of mass so it does not spin.
 	var brake_v := H.spawn(w, _straight_ship(), {"pos": Vector2(0, 3000), "team": C.TEAM_PLAYER})
 	var coast_v := H.spawn(w, _straight_ship(), {"pos": Vector2(0, 3400), "team": C.TEAM_PLAYER})
 	await t.step(1)
@@ -105,17 +106,21 @@ func _attack_forward_only(t: TestCtx, w: Node) -> void:
 	coast_v.linear_velocity = Vector2(100, 0)
 	brake_v.control["brake"] = true
 	await t.step(120)
-	t.lt(brake_v.linear_velocity.distance_to(coast_v.linear_velocity), 0.5, "forward-only ship brake matches coasting (brake v=%s coast v=%s)" % [str(brake_v.linear_velocity), str(coast_v.linear_velocity)])
-	t.gt(brake_v.linear_velocity.x, 40.0, "forward-only ship keeps drifting while braking (vx=%.2f)" % brake_v.linear_velocity.x)
-	# Strafing sideways with only a forward thruster produces no thrust.
+	t.lt(brake_v.linear_velocity.length(), coast_v.linear_velocity.length() * 0.25, "forward-only ship brake slows the drift via vectoring (brake v=%.2f coast v=%.2f)" % [brake_v.linear_velocity.length(), coast_v.linear_velocity.length()])
+	t.lt(absf(brake_v.angular_velocity), 0.05, "forward-only ship brake does not spin the hull (|w|=%.4f)" % absf(brake_v.angular_velocity))
+	# Strafing sideways moves the ship without yaw.
+	var rot_s := brake_v.rotation
 	brake_v.control["brake"] = false
 	brake_v.linear_velocity = Vector2.ZERO
+	brake_v.angular_velocity = 0.0
 	brake_v.control["thrust"] = Vector2(0, 1)
 	await t.step(60)
-	t.lt(brake_v.linear_velocity.length(), 0.5, "forward-only ship cannot strafe sideways (v=%s)" % str(brake_v.linear_velocity))
+	t.gt(brake_v.linear_velocity.y, 10.0, "forward-only ship strafes sideways via vectoring (vy=%.2f)" % brake_v.linear_velocity.y)
+	t.approx(brake_v.rotation, rot_s, 0.02, "forward-only ship strafing keeps heading")
+	brake_v.linear_velocity = Vector2.ZERO
 	brake_v.control["thrust"] = Vector2(0, -1)
 	await t.step(60)
-	t.lt(brake_v.linear_velocity.length(), 0.5, "forward-only ship cannot strafe the other way (v=%s)" % str(brake_v.linear_velocity))
+	t.lt(brake_v.linear_velocity.y, -10.0, "forward-only ship strafes the other way (vy=%.2f)" % brake_v.linear_velocity.y)
 	brake_v.queue_free()
 	coast_v.queue_free()
 	await t.step(2)
