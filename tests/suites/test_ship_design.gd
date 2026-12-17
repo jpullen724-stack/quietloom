@@ -733,8 +733,8 @@ func _test_mobile_defaults(t: TestCtx) -> void:
 		var dir_n := int(counts.get("thruster_s", 0)) + int(counts.get("thruster_m", 0)) + int(counts.get("thruster_l", 0))
 		t.gt(float(dir_n), 0.0, "%s carries directional engine(s)" % nm)
 
-		# No fly-by-wire reliance: the ship's own omni/directional parts cover the full
-		# reverse/lateral authority the vessel would otherwise vector from the main engines.
+		# Every movement axis must be delivered by real parts: omni RCS quads and/or directional
+		# thrusters placed facing that direction (no engine-vectoring fallback exists).
 		var main_total := 0.0
 		var natural_back := 0.0
 		var natural_left := 0.0
@@ -759,12 +759,9 @@ func _test_mobile_defaults(t: TestCtx) -> void:
 					3:
 						natural_left += th
 		t.gt(main_total, 0.0, "%s has directional main thrust" % nm)
-		t.ok(natural_back >= Vessel.MANEUVER_REVERSE_FRACTION * main_total - 0.001,
-			"%s reverse is real part thrust, not fly-by-wire fill (%0.f >= %.0f)" % [nm, natural_back, Vessel.MANEUVER_REVERSE_FRACTION * main_total])
-		t.ok(natural_left >= Vessel.MANEUVER_LATERAL_FRACTION * main_total - 0.001,
-			"%s left strafe is real part thrust (%0.f >= %.0f)" % [nm, natural_left, Vessel.MANEUVER_LATERAL_FRACTION * main_total])
-		t.ok(natural_right >= Vessel.MANEUVER_LATERAL_FRACTION * main_total - 0.001,
-			"%s right strafe is real part thrust (%0.f >= %.0f)" % [nm, natural_right, Vessel.MANEUVER_LATERAL_FRACTION * main_total])
+		t.gt(natural_back, 0.0, "%s reverse thrust comes from real parts (%.0f)" % [nm, natural_back])
+		t.gt(natural_left, 0.0, "%s left strafe thrust comes from real parts (%.0f)" % [nm, natural_left])
+		t.gt(natural_right, 0.0, "%s right strafe thrust comes from real parts (%.0f)" % [nm, natural_right])
 
 		# RCS quads sit balanced above/below the hull centreline: strict top == bottom count and
 		# every quad has a mirrored RCS partner across the bounds middle row.

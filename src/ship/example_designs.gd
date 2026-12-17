@@ -5,7 +5,7 @@ extends RefCounted
 ##
 ## Mobile defaults follow a Nimbatus-style all-direction layout: a balanced main engine
 ## (or cluster) paired with RCS quads around the hull so forward, reverse, left, right and
-## rotation are all real part thrust (no fly-by-wire vectoring needed for basic movement).
+## rotation are all supplied by real parts placed on the hull.
 
 static func all() -> Dictionary:
 	return {

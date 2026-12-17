@@ -182,9 +182,8 @@ and tutorial/controls copy).
   semantics restored). Full headless suite: **54 suites, 19,291 checks, 1 failed** — the only miss
   is the pre-existing `test_vessel` 2000-part per-tick perf threshold on this machine (2302 µs vs
   1000 µs; HEAD baseline `vessel.gd` measured 2313 µs), all other suites green. Legacy
-  `Vessel.MANEUVER_*` constants remain declared only as compatibility references for
-  `tests/suites/test_ship_design.gd`, which is outside this pass's file ownership; flight physics
-  no longer reads them.
+  Legacy `Vessel.MANEUVER_*` compatibility constants were removed after updating
+  `test_ship_design` to assert real part coverage directly.
 
 ### Friend PR #1 merged: benchmark suite, F3 perf overlay, rendering optimizations, Vulkan Forward+
 

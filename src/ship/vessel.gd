@@ -14,12 +14,8 @@ const COLLISION_MIN_SPEED := 120.0
 const COLLISION_DMG_FACTOR := 0.06
 const BOOST_MULT := 1.8
 const BOOST_FUEL_PER_SEC := 0.8
-## Legacy reverse/lateral coverage thresholds. Flight physics no longer fills missing thrust
-## directions from main engines: reverse, lateral and brake thrust come only from actual
-## thrusters/RCS pointing that way. These constants remain as compatibility references for
-## tests/suites/test_ship_design.gd (owned by another task).
-const MANEUVER_REVERSE_FRACTION := 0.45
-const MANEUVER_LATERAL_FRACTION := 0.40
+## Flight physics has no magic reverse/lateral vector fill: reverse, lateral and brake thrust come
+## only from actual thrusters or omni RCS quads pointing that way.
 const SHIELD_REGEN_DELAY := 2.0
 const OVERHEAT_DPS := 3.0
 const OVERHEAT_INTERVAL := 2.0
