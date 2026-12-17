@@ -96,15 +96,13 @@ func _slot_with_tex(fx: Fx, tex_id: int) -> int:
 
 func _check_gi_passes_disabled(t: TestCtx, gi: GI, msg: String) -> void:
 	var want: int = SubViewport.UPDATE_DISABLED
-	var vps: Array = [gi._occ_vp, gi._em_vp, gi._irr_vp]
-	vps.append_array(gi._jfa_vps)
-	vps.append_array(gi._level_vps)
-	var all_off: bool = vps.size() > 0
-	for vp_v: Variant in vps:
-		if vp_v == null or not is_instance_valid(vp_v as Object):
+	var vps: Array[SubViewport] = gi.get_pass_viewports()
+	var all_off: bool = vps.size() > 0 and vps.size() == gi.get_pass_count()
+	for vp_v: SubViewport in vps:
+		if vp_v == null or not is_instance_valid(vp_v):
 			all_off = false
 			continue
-		if (vp_v as SubViewport).render_target_update_mode != want:
+		if vp_v.render_target_update_mode != want:
 			all_off = false
 	t.ok(all_off, msg)
 

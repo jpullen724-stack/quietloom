@@ -25,8 +25,49 @@ uniform float em_has;        // 1.0 when emitters were submitted this frame
 uniform float hit_eps;       // sphere-trace hit threshold in view pixels
 uniform float min_step;      // minimum march step in view pixels
 uniform float end_falloff;   // view-pixel scale attenuating unblocked endpoint samples (0 = off)
+uniform float endpoint_aa = 0.0;      // 1.0 = 4-tap screen-space AA on scene hit/endpoint samples
+uniform float radiance_knee = 2.0;    // luminance below this is untouched by the firefly soft clamp
+uniform float radiance_max = 6.0;     // asymptotic luminance cap for extreme HDR fireflies
 
 const int MAX_STEPS = 20;
+
+// Soft luminance clamp: preserves hue/chroma ratios, leaves normal radiance untouched and
+// smoothly compresses extreme HDR pixels (single bright texels / flashes) towards radiance_max
+// so one hit cannot spike a probe into a flickering firefly.
+vec3 soft_clamp_rad(vec3 c) {
+	c = max(c, vec3(0.0));
+	float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+	if (lum <= radiance_knee) {
+		return c;
+	}
+	float span = max(radiance_max - radiance_knee, 0.0001);
+	float over = lum - radiance_knee;
+	float mapped = radiance_knee + span * (1.0 - exp(-over / span));
+	return c * (mapped / max(lum, 0.0001));
+}
+
+// Samples the lit scene at a ray endpoint. High-density RT/PATH probes use a 2x2 screen-pixel
+// footprint (4 bilinear taps offset by half a view pixel) so sub-pixel camera motion / probe
+// shifts average across neighbouring texels instead of jumping between sharp bright pixels.
+vec3 sample_scene_rad(vec2 uv) {
+	uv = clamp(uv, vec2(0.0), vec2(1.0));
+	if (endpoint_aa > 0.5) {
+		vec2 o = vec2(0.5) / view_size;
+		vec3 s = texture(scene_tex, clamp(uv + vec2( o.x,  o.y), vec2(0.0), vec2(1.0))).rgb;
+		s += texture(scene_tex, clamp(uv + vec2(-o.x,  o.y), vec2(0.0), vec2(1.0))).rgb;
+		s += texture(scene_tex, clamp(uv + vec2( o.x, -o.y), vec2(0.0), vec2(1.0))).rgb;
+		s += texture(scene_tex, clamp(uv + vec2(-o.x, -o.y), vec2(0.0), vec2(1.0))).rgb;
+		return soft_clamp_rad(s * 0.25);
+	}
+	return soft_clamp_rad(texture(scene_tex, uv).rgb);
+}
+
+vec3 sample_em_rad(vec2 uv) {
+	if (em_has > 0.5) {
+		return soft_clamp_rad(texture(em_tex, clamp(uv, vec2(0.0), vec2(1.0))).rgb);
+	}
+	return vec3(0.0);
+}
 
 void fragment() {
 	ivec2 ip = ivec2(floor(UV * pass_size));
@@ -67,21 +108,15 @@ void fragment() {
 			}
 		}
 		if (hit) {
-			vec2 huv = clamp((probe + dir * hit_t) / view_size, vec2(0.0), vec2(1.0));
-			rad = texture(scene_tex, huv).rgb;
-			if (em_has > 0.5) {
-				rad += texture(em_tex, huv).rgb;
-			}
+			vec2 huv = (probe + dir * hit_t) / view_size;
+			rad = sample_scene_rad(huv) + sample_em_rad(huv);
 		} else {
-			vec2 euv = clamp((probe + dir * r_end) / view_size, vec2(0.0), vec2(1.0));
+			vec2 euv = (probe + dir * r_end) / view_size;
 			float fall = 1.0;
 			if (end_falloff > 0.0) {
 				fall = 1.0 / (1.0 + r_end / end_falloff);
 			}
-			rad = texture(scene_tex, euv).rgb * fall;
-			if (em_has > 0.5) {
-				rad += texture(em_tex, euv).rgb * fall;
-			}
+			rad = sample_scene_rad(euv) * fall + sample_em_rad(euv) * fall;
 			unblocked = 1.0;
 			if (has_child > 0.5) {
 				int cx = px >> 1;
@@ -95,5 +130,6 @@ void fragment() {
 			}
 		}
 	}
+	rad = soft_clamp_rad(rad);
 	COLOR = vec4(rad, unblocked);
 }
