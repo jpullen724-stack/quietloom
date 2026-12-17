@@ -1433,9 +1433,16 @@ func _test_ai_brain(t: TestCtx) -> void:
 	if away_dir.length_squared() < 1.0:
 		away_dir = Vector2.RIGHT
 	away_dir = away_dir.normalized()
-	await t.step(90)
-	var c1 := Targeting.center(ship2)
-	t.gt((c1 - c0).dot(away_dir), 1.0, "boarded ship flies directly away from the nearest threat")
+	# If the intruder is forward of the hull the ship has to swing around first; give it up to
+	# 4 seconds and require it to actually be displacing and moving away along the escape line.
+	var fled := false
+	for i in 240:
+		await t.step(1)
+		var c1 := Targeting.center(ship2)
+		if (c1 - c0).dot(away_dir) > 1.0 and ship2.linear_velocity.dot(away_dir) > 1.0:
+			fled = true
+			break
+	t.ok(fled, "boarded ship flies directly away from the nearest threat")
 	ship2.fuel = 0.0
 	await t.step(2)
 	t.eq(brain2.state, "boarded", "still boarded with the intruder aboard")

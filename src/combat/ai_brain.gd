@@ -49,6 +49,10 @@ var _has_last_known: bool = false
 var _search_left: float = 0.0
 var _threat_pos: Vector2 = Vector2.ZERO
 var _threat_valid: bool = false
+## Escape heading captured when the ship becomes boarded. A boarder's world position rotates with
+## the hull, so recomputing "away from the boarder" every tick just chases a spinning target.
+var _boarded_away: Vector2 = Vector2.RIGHT
+var _boarded_has_away: bool = false
 var _time: float = 0.0
 var _patrol_point: Vector2 = Vector2.ZERO
 var _has_patrol_point: bool = false
@@ -295,26 +299,28 @@ func _nearest_aboard_threat_pos() -> Vector2:
 func _apply_boarded() -> void:
 	_reset_fire_dict()
 	var pos := _center()
-	var threat := _nearest_aboard_threat_pos()
-	var away := Vector2.ZERO
-	if is_finite(threat.x) and is_finite(threat.y):
-		away = pos - threat
-	if away.length_squared() < 4.0:
-		var lv := vessel.linear_velocity
-		if is_finite(lv.x) and is_finite(lv.y) and lv.length_squared() > 25.0:
-			away = lv
-		elif pos.distance_to(home) > 40.0:
-			away = pos - home
-		else:
+	if not _boarded_has_away:
+		var threat := _nearest_aboard_threat_pos()
+		var away := Vector2.ZERO
+		if is_finite(threat.x) and is_finite(threat.y):
+			away = pos - threat
+		if away.length_squared() < 4.0:
+			var lv := vessel.linear_velocity
+			if is_finite(lv.x) and is_finite(lv.y) and lv.length_squared() > 25.0:
+				away = lv
+			elif pos.distance_to(home) > 40.0:
+				away = pos - home
+			else:
+				away = _forward()
+		if away.length_squared() < 1e-4:
 			away = _forward()
-	if away.length_squared() < 1e-4:
-		away = _forward()
-	if away.length_squared() < 1e-4:
-		away = Vector2.RIGHT
-	away = away.normalized()
-	away = _avoid_asteroids(pos, away)
-	if away.length_squared() > 0.0001 and is_finite(away.x) and is_finite(away.y):
-		_steer_heading(away.angle())
+		if away.length_squared() < 1e-4:
+			away = Vector2.RIGHT
+		_boarded_away = away.normalized()
+		_boarded_has_away = true
+	var away_out := _avoid_asteroids(pos, _boarded_away)
+	if away_out.length_squared() > 0.0001 and is_finite(away_out.x) and is_finite(away_out.y):
+		_steer_heading(away_out.angle())
 	vessel.control["thrust"] = Vector2(1.0, 0.0)
 	vessel.control["brake"] = false
 	vessel.control["boost"] = vessel.fuel > 0.0
@@ -365,6 +371,7 @@ func _physics_process(delta: float) -> void:
 			_has_last_known = false
 			_search_left = 0.0
 			_reaction_left = 0.0
+			_boarded_has_away = false
 		_apply_boarded()
 		return
 	if state == "boarded":
@@ -372,6 +379,7 @@ func _physics_process(delta: float) -> void:
 		target = null
 		_has_last_known = false
 		_search_left = 0.0
+		_boarded_has_away = false
 	_update_target(delta)
 	_update_state(delta)
 	if state == "dead":
