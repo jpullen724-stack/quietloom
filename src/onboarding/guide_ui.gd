@@ -422,10 +422,10 @@ func _draw_intro() -> void:
 func _controls_rows(tut: TutorialGuide) -> Array:
 	# [group, key, label, feature]
 	var rows: Array = [
-		["PILOTING", "W / S", "Thrust forward / reverse", ""],
-		["PILOTING", "A / D", "Turn", ""],
-		["PILOTING", "Q / E", "Strafe", ""],
-		["PILOTING", "Space", "Brake", ""],
+		["PILOTING", "W / S", "Fly forward / reverse (no flip)", ""],
+		["PILOTING", "Q / E", "Strafe sideways", ""],
+		["PILOTING", "A / D", "Rotate hull (turn only)", ""],
+		["PILOTING", "Space", "Brake (stop drift)", ""],
 		["PILOTING", "Shift", "Boost", ""],
 		["PILOTING", "Mouse + LMB", "Aim turrets & fire (or 1-9)", ""],
 		["PILOTING", "F", "Dock / interact / leave cockpit", ""],
@@ -485,6 +485,7 @@ func _draw_controls(tut: TutorialGuide) -> void:
 		var y := p.position.y + 78.0 + float(row) * 22.0
 		_text(Vector2(x, y), str(r[1]), 12, AMBER, true)
 		_text(Vector2(x + 118.0, y), str(r[2]), 12, IVORY, false)
+	_text(Vector2(p.position.x + 28.0, p.end.y - 34.0), "Reverse (S) and strafe (Q/E) never flip the hull — A/D only rotates it when you want to turn.", 11, DIM, false)
 	_text(Vector2(p.position.x + 28.0, p.end.y - 18.0), "More controls appear here as the Guild unlocks them.", 11, FAINT, false)
 
 func _draw_crew_panel() -> void:

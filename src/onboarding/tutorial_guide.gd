@@ -15,8 +15,8 @@ const CHAPTER_TITLES: Array[String] = [
 ## Step table. `waypoint` is resolved at runtime in _waypoint_for_step().
 const STEPS: Array[Dictionary] = [
 	{"id": "dock", "ch": 0, "title": "Dock at Meridian Station",
-		"text": "Mara Voss is hailing you. Fly up to Meridian Station and press F when the dock prompt appears.",
-		"hint": "W/S thrust · A/D turn · Space brake · F docks when close", "keys": ["W", "A", "S", "D", "F"]},
+		"text": "Mara Voss is hailing you. Fly up to Meridian Station and press F when the dock prompt appears. W/S flies forward and reverse without flipping the hull, Q/E slides you sideways, and A/D only turns the hull when you want to rotate.",
+		"hint": "W/S fwd/reverse (no flip) · Q/E strafe · A/D turn · Space brake · F dock", "keys": ["W", "S", "Q", "E", "A", "D", "Space", "F"]},
 	{"id": "leave_cockpit", "ch": 0, "title": "Step out of the cockpit",
 		"text": "The clamps are locked. Press V to step out of the pilot seat and walk your loaner Pathfinder.",
 		"hint": "V: walk ship while docked · scroll wheel zooms in", "keys": ["V"]},
