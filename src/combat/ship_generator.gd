@@ -12,8 +12,18 @@ extends RefCounted
 ## st_* part is tier 3, so stations always use st_* regardless of `tier` (the tier is recorded in
 ## meta). Carriers need tier 2 parts for their hangar / drone bay; a tier-1 carrier is an escort
 ## carrier without a hangar.
+##
+## Mobile thrust coverage: every generated mobile role (all roles except station) carries real
+## all-direction thrust from its parts, not from fly-by-wire vectoring. RCS quads (omni = true)
+## provide thrust on all four local axes; layouts place mirrored or centreline RCS quads early so
+## low-budget partial builds never lose them, and the compact fallback always places a centreline
+## RCS quad plus enough power/heat hardware to stay valid. `_is_mobile_compliant()` gates the
+## full layout: if a budget cannot fit a compliant full layout, generation falls back to the
+## compact mobile kit instead of returning a craft that could only move forward.
 
 const ROLES: Array[String] = ["fighter", "gunship", "drone", "hauler", "carrier", "station"]
+const WRECK_MAX_PARTS := 18
+const WRECK_MAX_WIDTH := 6
 const MIRROR_ROT: Array[int] = [0, 3, 2, 1]
 const WEAPON_SLOT := "part_1"
 const WEDGE_VALUE_HINT := 16
@@ -62,10 +72,11 @@ static func generate(role: String, budget: int, seed_value: int, tier: int = 1) 
 		d = _build_fighter(b, t, rng)
 	if rl != "station" and d != null:
 		_ensure_battery(d, b, rl)
-	if rl != "station" and _design_cost(d) > b:
-		# Very small budgets: fall back to a compact core + light kit that still respects the budget.
-		d = _build_compact(rl, b, t)
-		_ensure_battery(d, b, rl)
+		if not _is_mobile_compliant(d, rl, b):
+			# Very small budgets (or a budget that cannot fit the full layout's power/heat/RCS
+			# kit): fall back to a compact all-direction craft that still respects the budget.
+			d = _build_compact(rl, b, t)
+			_ensure_battery(d, b, rl)
 	_finalize(d, rl, t, seed_value, b, rng)
 	return d
 
@@ -92,7 +103,8 @@ static func _ensure_battery(d: ShipDesign, budget: int, role: String = "") -> vo
 			protected.append_array(["sensor", "sensor_l", "armor"])
 		"gunship":
 			protected.append_array(["armor", "shield_s"])
-	var order: Array[String] = ["hull", "armor", "gyro", "radiator", "rcs", "quarters", "fuel_tank", "sensor"]
+	# Never gut thrust coverage or cooling for a battery: hull/armor/gyro/quarters/fuel/sensor only.
+	var order: Array[String] = ["hull", "armor", "gyro", "quarters", "fuel_tank", "sensor"]
 	# Pass 1: single 1x1 part on the centreline (self-symmetric cell).
 	for want: String in order:
 		if protected.has(want):
@@ -323,8 +335,150 @@ static func _place(d: ShipDesign, st: Dictionary, def_id: String, cell: Vector2i
 static func _put(d: ShipDesign, st: Dictionary, def_id: String, x: int, y: int, rot: int = 0, force: bool = false) -> int:
 	return _place(d, st, def_id, Vector2i(x, y), rot, force)
 
+# --- mobile compliance / stats helpers -------------------------------------------------------
+
+static func _worst_heat(d: ShipDesign) -> float:
+	var worst := 0.0
+	for uid_v: Variant in d.parts:
+		var p: Dictionary = d.parts[uid_v]
+		var def: Dictionary = DB.parts.get(str(p.get("def", "")), {})
+		if float(def.get("power", 0.0)) > 0.0:
+			worst += float(def.get("heat", 0.0))
+		if float(def.get("thrust", 0.0)) > 0.0:
+			worst += float(def.get("heat", 0.0)) * (2.0 if bool(def.get("omni", false)) else 1.0)
+	return worst
+
+## Minimum budget that can physically carry core + RCS + solar + radiator (verified in tests):
+## drone 126+36+38+54 = 254, other mobile cores 174+36+38+54 = 302. Below this an all-direction
+## craft can still be built and stays valid, but has no room for a radiator.
+static func _min_heat_budget(role: String) -> int:
+	return 254 if role == "drone" else 302
+
+## True when a mobile design is genuinely flyable without fly-by-wire vectoring: valid with no
+## warnings, within budget, real thrust on all four local axes (RCS omni or directional engines),
+## positive resting power margin, and (when the budget can afford thermal hardware) radiators
+## that cover worst-case generator/thruster heat.
+static func _is_mobile_compliant(d: ShipDesign, role: String, budget: int) -> bool:
+	if d == null or d.parts.is_empty():
+		return false
+	var v := d.validate()
+	if not bool(v.get("ok", false)):
+		return false
+	if not (v.get("warnings", []) as Array).is_empty():
+		return false
+	if _design_cost(d) > budget:
+		return false
+	var st := d.compute_stats()
+	var fwd := float(st.get("thrust_fwd", 0.0))
+	var back := float(st.get("thrust_back", 0.0))
+	var left := float(st.get("thrust_left", 0.0))
+	var right := float(st.get("thrust_right", 0.0))
+	if fwd <= 0.0 or back <= 0.0 or left <= 0.0 or right <= 0.0:
+		return false
+	# At least one full RCS quad's worth on every control axis, and useful lateral/reverse
+	# authority relative to the main engine.
+	var weakest := minf(minf(back, left), right)
+	if weakest < 2000.0:
+		return false
+	if weakest < fwd * 0.08:
+		return false
+	if float(st.get("power_gen", 0.0)) <= float(st.get("power_draw", 0.0)):
+		return false
+	if budget >= _min_heat_budget(role):
+		if float(st.get("heat_cap", 0.0)) <= 0.0 or float(st.get("heat_diss", 0.0)) <= 0.0:
+			return false
+		if float(st.get("heat_diss", 0.0)) + 0.001 < _worst_heat(d):
+			return false
+	return true
+
 # --- compact fallback for very small budgets -------------------------------------------------
 
+## Adds a small group of 1x1 parts to a compact design if the group is connected to the existing
+## craft, fits the budget, keeps resting power non-negative, and keeps heat within radiators.
+## Essential base parts are inserted directly before this is used.
+static func _compact_add_group(d: ShipDesign, budget: int, items: Array, force: bool = false) -> bool:
+	var cost := _design_cost(d)
+	var cells: Dictionary = {}
+	for it_v: Variant in items:
+		var it: Array = it_v
+		var def_id := str(it[0])
+		if not DB.parts.has(def_id):
+			return false
+		var cell: Vector2i = it[1]
+		if d.part_at(cell) != 0 or cells.has(cell):
+			return false
+		cells[cell] = true
+		cost += _value(def_id)
+	if not force and cost > budget:
+		return false
+	var touches_existing := false
+	for c_v: Variant in cells.keys():
+		var c: Vector2i = c_v
+		var linked := false
+		for dv: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var nb: Vector2i = c + dv
+			if d.part_at(nb) != 0:
+				linked = true
+				touches_existing = true
+			elif cells.has(nb):
+				linked = true
+		if not linked:
+			return false
+	if not touches_existing and d.part_count() > 0:
+		return false
+	var added: Array[int] = []
+	for it_v2: Variant in items:
+		var it2: Array = it_v2
+		var uid := d.add_part(str(it2[0]), it2[1] as Vector2i, 0)
+		if uid < 0:
+			for u: int in added:
+				d.remove_part(u)
+			return false
+		added.append(uid)
+	if force:
+		return true
+	var st := d.compute_stats()
+	if float(st.get("power_gen", 0.0)) <= float(st.get("power_draw", 0.0)):
+		for u2: int in added:
+			d.remove_part(u2)
+		return false
+	if float(st.get("heat_cap", 0.0)) > 0.0:
+		if _worst_heat(d) > float(st.get("heat_diss", 0.0)) + 0.001:
+			for u3: int in added:
+				d.remove_part(u3)
+			return false
+	else:
+		for it_v3: Variant in items:
+			var idef: Dictionary = DB.parts.get(str((it_v3 as Array)[0]), {})
+			if float(idef.get("heat", 0.0)) > 0.0:
+				for u4: int in added:
+					d.remove_part(u4)
+				return false
+	return true
+
+static func _compact_try_single(d: ShipDesign, budget: int, def_id: String) -> bool:
+	for x: int in [5, 6, 7, 0, 8, 9, 10, 11, 12]:
+		if _compact_add_group(d, budget, [[def_id, Vector2i(x, 0)]]):
+			return true
+	return false
+
+static func _compact_try_pair(d: ShipDesign, budget: int, def_id: String) -> bool:
+	for y: int in [1, 2, 3]:
+		for x: int in [2, 1, 4, 3, 5, 0, 6, 7, 8, 9]:
+			if _compact_add_group(d, budget, [[def_id, Vector2i(x, y)], [def_id, Vector2i(x, -y)]]):
+				return true
+	return false
+
+static func _compact_try_both(d: ShipDesign, budget: int, def_id: String) -> bool:
+	if _compact_try_single(d, budget, def_id):
+		return true
+	return _compact_try_pair(d, budget, def_id)
+
+## Compact mobile fallback built directly on a small grid around the core:
+##   (0,0) engine, (1,0) RCS, (2,0) core, (3,0) solar, (4,0) radiator, then flank pairs / nose.
+## The core + centreline RCS + solar trio is always placed (the minimum valid all-direction kit),
+## then radiator, engine + solar pair, thermal/power hardware and role parts are added only when
+## they fit, stay connected and keep power/heat healthy.
 static func _build_compact(role: String, budget: int, tier: int) -> ShipDesign:
 	var kind := "ship"
 	var core_def := "cockpit"
@@ -333,33 +487,53 @@ static func _build_compact(role: String, budget: int, tier: int) -> ShipDesign:
 		core_def = "drone_core"
 	elif role == "carrier":
 		kind = "mothership"
-	var hv := _value("hull")
-	var full_profile: Array[int] = [1, 1, 1, 1]
-	var full_cost := full_profile.size() * 3 * hv + (_value(core_def) - hv)
-	var profile: Array[int] = full_profile
-	if budget < full_cost:
-		profile = [0]
-	var b := _begin(profile, kind, budget, tier)
-	var d: ShipDesign = b["d"]
-	var st: Dictionary = b["st"]
-	if profile.size() == 1:
-		_put(d, st, core_def, 0, 0, 0, true)
-		return d
-	_put(d, st, core_def, 2, 0, 0, true)
-	_put(d, st, "thruster_s", 0, 0)
-	_put(d, st, "reactor_s", 1, 0)
-	var w := "wpn_pulse"
-	if tier >= 2 and budget >= 1200:
-		w = "wpn_plasma"
-	if _put(d, st, w, 2, -1) < 0:
-		_put(d, st, "wpn_pulse", 2, -1)
-	if role == "hauler":
-		_put(d, st, "cargo_s", 3, 0)
+	var d := ShipDesign.new()
+	d.kind = kind
+	# Essential all-direction kit: core, one centreline RCS quad (self-symmetric, omni thrust on
+	# every local axis) and one solar panel (12 power vs 5 core + 4 RCS = +3 resting margin).
+	d.add_part(core_def, Vector2i(2, 0), 0)
+	d.add_part("rcs", Vector2i(1, 0), 0)
+	d.add_part("solar", Vector2i(3, 0), 0)
+	# Thermal buffer first when affordable (ships need budget >= 302, drones >= 254).
+	_compact_add_group(d, budget, [["radiator", Vector2i(4, 0)]])
+	# Main engine + solar pair (cheap forward boost, keeps power positive); skipped if it would
+	# make heat exceed the radiator or overrun the budget.
+	_compact_add_group(d, budget, [["thruster_s", Vector2i(0, 0)], ["solar", Vector2i(3, -1)], ["solar", Vector2i(3, 1)]])
+	# Walkable interior: ships get a protected cargo room pair flanking the cockpit so the core
+	# room opens into a reachable room; drones have a solid core part, so they get a single
+	# protected walkable cargo room instead (cargo_s is never replaced by _ensure_battery).
+	if role == "drone":
+		var cargo_cell := Vector2i(5, 0) if d.part_at(Vector2i(4, 0)) != 0 else Vector2i(0, 0)
+		_compact_add_group(d, budget, [["cargo_s", cargo_cell]])
 	else:
-		_put(d, st, "fuel_tank", 3, 0)
-	_put(d, st, "rcs", 0, -1)
-	_put(d, st, "radiator", 1, -1)
-	_put(d, st, "armor", 3, -1)
+		_compact_add_group(d, budget, [["cargo_s", Vector2i(2, -1)], ["cargo_s", Vector2i(2, 1)]])
+	# Role parts and extras in usefulness order.
+	if role == "hauler":
+		_compact_try_single(d, budget, "cargo_s")
+		if not _compact_try_single(d, budget, "wpn_autocannon"):
+			_compact_try_single(d, budget, "wpn_pulse")
+	else:
+		if not _compact_try_single(d, budget, "wpn_pulse"):
+			_compact_try_single(d, budget, "wpn_autocannon")
+	_compact_try_single(d, budget, "sensor")
+	if role != "hauler":
+		_compact_try_single(d, budget, "fuel_tank")
+	_compact_try_single(d, budget, "armor")
+	# Balanced extra RCS pair, then extra thermal headroom, then power generation for heavier kits.
+	if _design_cost(d) + 2 * _value("rcs") <= budget:
+		_compact_try_pair(d, budget, "rcs")
+	if _design_cost(d) + 2 * _value("radiator") <= budget:
+		_compact_try_pair(d, budget, "radiator")
+	# Reactor pair sits behind the flank cargo rooms so reactor/cargo doors stay connected to the
+	# core room (walkable path core -> cargo -> reactor).
+	if role != "drone":
+		_compact_add_group(d, budget, [["reactor_s", Vector2i(2, -2)], ["reactor_s", Vector2i(2, 2)]])
+	_compact_try_both(d, budget, "gyro")
+	_compact_try_both(d, budget, "shield_s")
+	_compact_try_both(d, budget, "battery")
+	for i in 4:
+		if not _compact_try_both(d, budget, "cargo_s"):
+			break
 	return d
 
 # --- fighter --------------------------------------------------------------------------------
@@ -375,24 +549,30 @@ static func _build_fighter(budget: int, tier: int, _rng: RandomNumberGenerator) 
 		_put(d, st, "thruster_s", 0, 0, 0, true)
 	_put(d, st, "reactor_s", 1, 0)
 	_put(d, st, "reactor_s", 2, 0)
+	# RCS pair straddling the centreline, placed early so every budget that fits the layout has
+	# real reverse/lateral thrust. Three radiators (a mirrored pair + a centreline unit) cover the
+	# worst-case generator + thruster heat (36 >= 26).
+	_put(d, st, "rcs", 3, -2)
+	_put(d, st, "radiator", 2, -1)
+	_put(d, st, "radiator", 4, 0)
+	# Solar pair on the rear flanks gives 104 generation vs 89 draw at tier 1 (+15 margin).
+	_put(d, st, "solar", 1, -1)
 	_put(d, st, "fuel_tank", 3, 0)
-	_put(d, st, "cargo_s", 4, 0)
 	_put(d, st, "sensor", 5, 0)
-	# Weapons on the flanks, facing forward.
+	# Weapons on the flanks, facing forward. Upgrades only trigger when the budget can also carry
+	# the thermal/power kit above (avoids partial layouts missing radiators/RCS).
 	var primary := "wpn_pulse"
-	if tier >= 2 and budget >= 3000:
+	if tier >= 2 and budget >= 3200:
 		primary = "wpn_plasma"
 	if _put(d, st, primary, 4, -2) < 0:
 		_put(d, st, "wpn_pulse", 4, -2)
 	var secondary := "wpn_autocannon"
-	if tier >= 2 and budget >= 3200:
+	if tier >= 2 and budget >= 4000:
 		secondary = "wpn_railgun"
 	if _put(d, st, secondary, 5, -2) < 0:
 		_put(d, st, "wpn_autocannon", 5, -2)
-	_put(d, st, "radiator", 2, -1)
-	_put(d, st, "rcs", 3, -2)
 	_put(d, st, "armor", 6, -1)
-	# Optional extras.
+	# Optional extras (balanced mirrored pairs).
 	_put(d, st, "thruster_s", 0, -1)
 	_put(d, st, "shield_s", 4, -1)
 	return d
@@ -420,11 +600,18 @@ static func _build_gunship(budget: int, tier: int, _rng: RandomNumberGenerator) 
 		_put(d, st, "fuel_tank", 4, 0)
 	# Systems.
 	_put(d, st, "gyro", 7, 0)
-	_put(d, st, "sensor", 8, -1)
+	# (8,0) stays a hull corridor cell and the flank cells (8,±1) become protected cargo rooms
+	# with the sensor pair moved to the rear flanks: core cockpit (9,0) -> hull (8,0) -> cargo
+	# (8,±1) -> hull corridor (7,±1) gives every doored room a walkable path to the core.
+	_put(d, st, "sensor", 3, -2)
 	_put(d, st, "cargo_s", 7, -2)
+	_put(d, st, "cargo_s", 8, -1)
 	_put(d, st, "rcs", 3, -3)
 	_put(d, st, "radiator", 0, -2)
 	_put(d, st, "radiator", 1, -2)
+	# Centreline radiator on an unused rear hull cell adds 12 dissipation (total 60 >= 54
+	# worst-case heat) without changing bounds or blocking the cockpit corridor.
+	_put(d, st, "radiator", 1, 0)
 	# Armor on the front faces.
 	_put(d, st, "armor", 9, -1)
 	_put(d, st, "armor", 9, -2)
@@ -461,19 +648,21 @@ static func _build_drone(budget: int, tier: int, _rng: RandomNumberGenerator) ->
 	_put(d, st, "drone_core", 3, 0, 0, true)
 	_put(d, st, "thruster_s", 0, 0, 0, true)
 	_put(d, st, "reactor_s", 1, 0)
+	# RCS quad pair (omni thrust on every axis) and a mirrored radiator pair; placed before
+	# weapons/armor so low drone budgets still carry real all-direction thrust and cooling.
 	_put(d, st, "rcs", 1, -1)
+	_put(d, st, "radiator", 0, -1)
 	var primary := "wpn_pulse"
-	if tier >= 2 and budget >= 1350:
+	# Plasma pair only when the budget comfortably fits it (fleet/AI medium budgets keep pulse).
+	if tier >= 2 and budget >= 1800:
 		primary = "wpn_plasma"
 	if _put(d, st, primary, 2, -2) < 0:
 		_put(d, st, "wpn_pulse", 2, -2)
 	_put(d, st, "sensor", 3, -1)
 	_put(d, st, "armor", 2, -1)
-	# Drones are capped at 24 parts; extras are only added while under the limit.
-	if d.part_count() + 2 <= 24:
-		_put(d, st, "thruster_s", 0, -1)
-	if d.part_count() + 2 <= 24:
-		_put(d, st, "thruster_s", 1, -1)
+	# (2,0) and (4,-1)/(4,1) stay hull cells: open corridors for the drone interior, and the
+	# mirrored pair remains walkable even after _ensure_battery swaps a centreline hull cell.
+	# Power: reactor 40 draws 31 (core 5 + thruster 6 + RCS pair 8 + sensor pair 12) -> +9.
 	return d
 
 # --- hauler ---------------------------------------------------------------------------------
@@ -484,7 +673,9 @@ static func _build_hauler(budget: int, tier: int, _rng: RandomNumberGenerator) -
 	var d: ShipDesign = b["d"]
 	var st: Dictionary = b["st"]
 	_put(d, st, "hull_wedge", 10, 0)
-	_put(d, st, "cockpit", 9, 0, 0, true)
+	# Cockpit sits between the reactor and sensor/cargo so its room opens into the cargo holds and
+	# the reactor room (walkable core room reachable from the rest of the interior).
+	_put(d, st, "cockpit", 7, 0, 0, true)
 	# Engine and power along the centre row.
 	if _put(d, st, "thruster_m", 0, 0) < 0:
 		_put(d, st, "thruster_s", 0, 0, 0, true)
@@ -496,7 +687,7 @@ static func _build_hauler(budget: int, tier: int, _rng: RandomNumberGenerator) -
 		_put(d, st, "fuel_tank", 3, 0)
 	_put(d, st, "shield_s", 4, 0)
 	_put(d, st, "sensor", 8, 0)
-	_put(d, st, "gyro", 7, 0)
+	_put(d, st, "gyro", 9, 0)
 	# Cooling and strafing jets.
 	_put(d, st, "radiator", 1, -1)
 	_put(d, st, "rcs", 0, -1)
@@ -530,11 +721,12 @@ static func _build_hauler(budget: int, tier: int, _rng: RandomNumberGenerator) -
 		_put(d, st, "cargo_s", 5, -3)
 		_put(d, st, "cargo_s", 6, -3)
 	_put(d, st, "cargo_s", 7, -1)
-	_put(d, st, "cargo_s", 6, 0)
+	# Third reactor on the centreline keeps resting generation ahead of draw at every tier
+	# (120 gen vs 57-77 draw) instead of the old tier-2/3 deficit.
+	_put(d, st, "reactor_s", 6, 0)
 	# Optional extras.
 	_put(d, st, "radiator", 5, 0)
 	_put(d, st, "thruster_s", 0, -2)
-	_put(d, st, "shield_s", 4, -1)
 	return d
 
 # --- carrier --------------------------------------------------------------------------------
@@ -545,7 +737,9 @@ static func _build_carrier(budget: int, tier: int, _rng: RandomNumberGenerator) 
 	var d: ShipDesign = b["d"]
 	var st: Dictionary = b["st"]
 	_put(d, st, "hull_wedge", 14, 0)
-	_put(d, st, "cockpit", 13, 0, 0, true)
+	# Cockpit moved forward of the quarters (9-10,0) so its walkable room shares a door with the
+	# quarters/hangar/corridor network instead of being sealed in by armour and the nose wedge.
+	_put(d, st, "cockpit", 11, 0, 0, true)
 	# Engines and reactors.
 	if tier >= 2:
 		_put(d, st, "thruster_l", 0, -2, 0, true)
@@ -569,10 +763,10 @@ static func _build_carrier(budget: int, tier: int, _rng: RandomNumberGenerator) 
 		_put(d, st, "drone_bay", 5, -3, 0, true)
 	_put(d, st, "quarters", 9, 0)
 	if tier >= 2:
-		_put(d, st, "sensor_l", 11, 0)
+		_put(d, st, "sensor_l", 12, 0)
 	else:
-		_put(d, st, "sensor", 11, 0)
 		_put(d, st, "sensor", 12, 0)
+		_put(d, st, "sensor", 13, 0)
 	if tier >= 2 and budget >= 10600:
 		_put(d, st, "drone_factory", 8, -3)
 	# Cooling and manoeuvring.
@@ -580,7 +774,15 @@ static func _build_carrier(budget: int, tier: int, _rng: RandomNumberGenerator) 
 	_put(d, st, "radiator", 4, -3)
 	_put(d, st, "radiator", 4, -1)
 	_put(d, st, "radiator", 5, -4)
+	# Extra radiator pairs cover worst-case generator + thruster + RCS heat (120 >= 118).
+	_put(d, st, "radiator", 8, -4)
+	_put(d, st, "radiator", 9, -4)
+	# RCS coverage: centre pair plus three extra mirrored pairs (8 quads total) so lateral and
+	# reverse thrust stay meaningful against the 84k main engines (17.6k = 21% of forward).
 	_put(d, st, "rcs", 2, -3)
+	_put(d, st, "rcs", 5, -1)
+	_put(d, st, "rcs", 7, -3)
+	_put(d, st, "rcs", 14, -1)
 	_put(d, st, "cargo_s", 5, 0)
 	_put(d, st, "cargo_s", 7, -4)
 	_put(d, st, "fuel_tank", 12, -1)
@@ -674,7 +876,8 @@ static func _wreck_attempt(base: ShipDesign, frac: float, rng: RandomNumberGener
 	if cargo_uids.is_empty() or weapon_uids.is_empty():
 		return null
 	var protected: Dictionary = {}
-	protected[cargo_uids[rng.randi_range(0, cargo_uids.size() - 1)]] = true
+	var anchor_cargo: int = cargo_uids[rng.randi_range(0, cargo_uids.size() - 1)]
+	protected[anchor_cargo] = true
 	var wcount := mini(weapon_uids.size(), rng.randi_range(1, 2))
 	for i in wcount:
 		protected[weapon_uids[rng.randi_range(0, weapon_uids.size() - 1)]] = true
@@ -734,5 +937,54 @@ static func _wreck_attempt(base: ShipDesign, frac: float, rng: RandomNumberGener
 		return null
 	if not d.core_uids().is_empty():
 		return null
+	# Trim the surviving chunk into a compact wreck around the protected cargo anchor: remove the
+	# farthest non-protected parts one at a time while keeping one connected piece with cargo,
+	# a weapon and >= 4 parts. Keeps wrecks from remaining nearly whole ships (and bounds their
+	# footprint so a wreck spawned beside a station/player is a compact derelict).
+	while (d.part_count() > WRECK_MAX_PARTS or d.bounds().size.x > WRECK_MAX_WIDTH) and d.parts.has(anchor_cargo):
+		var ap: Dictionary = d.parts[anchor_cargo]
+		var ac_v: Variant = ap.get("cell", Vector2i.ZERO)
+		var ac: Vector2i = ac_v if ac_v is Vector2i else Vector2i.ZERO
+		var anchor := Vector2(float(ac.x) + 0.5, float(ac.y) + 0.5)
+		var order: Array[int] = []
+		for uid_v5: Variant in d.parts.keys():
+			var uid5: int = int(uid_v5)
+			if not protected.has(uid5):
+				order.append(uid5)
+		order.sort_custom(func(a: int, b: int) -> bool:
+			var pa: Dictionary = d.parts[a]
+			var pb: Dictionary = d.parts[b]
+			var ca_v: Variant = pa.get("cell", Vector2i.ZERO)
+			var cb_v: Variant = pb.get("cell", Vector2i.ZERO)
+			var ca: Vector2i = ca_v if ca_v is Vector2i else Vector2i.ZERO
+			var cb: Vector2i = cb_v if cb_v is Vector2i else Vector2i.ZERO
+			var da := anchor.distance_squared_to(Vector2(float(ca.x) + 0.5, float(ca.y) + 0.5))
+			var db := anchor.distance_squared_to(Vector2(float(cb.x) + 0.5, float(cb.y) + 0.5))
+			if absf(da - db) > 0.0001:
+				return da > db
+			return a < b)
+		var trimmed := false
+		for cand_uid: int in order:
+			var trial := d.clone()
+			trial.remove_part(cand_uid)
+			if trial.part_count() < 4 or trial.connected_groups().size() != 1:
+				continue
+			var t_cargo := false
+			var t_weapon := false
+			for tu_v: Variant in trial.parts.keys():
+				var tpd: Dictionary = DB.parts.get(str((trial.parts[int(tu_v)] as Dictionary).get("def", "")), {})
+				if tpd.has("cargo"):
+					t_cargo = true
+				if tpd.has("weapon"):
+					t_weapon = true
+			if not t_cargo or not t_weapon:
+				continue
+			if not trial.core_uids().is_empty():
+				continue
+			d = trial
+			trimmed = true
+			break
+		if not trimmed:
+			break
 	d.meta = {"role": "wreck", "tier": tier, "seed": seed_value}
 	return d
