@@ -17,6 +17,7 @@ const PILOT_ZOOM_SMALL := 1.00      # small ship in pilot mode (was 0.75; tiny o
 const PILOT_ZOOM_HUGE := 0.40       # huge ship in pilot mode
 const ON_FOOT_ZOOM := 3.20          # on foot inside a vessel (was 2.6; starter interior read small)
 const SURFACE_ZOOM := 3.2           # on foot outside on a planet surface
+const EVA_ZOOM := 1.35              # zero-g spacewalk: ship + character both visible
 const SMALL_RADIUS := 120.0         # world px: half-diagonal of a small ship
 const HUGE_RADIUS := 900.0          # world px: half-diagonal of a huge ship
 const ZOOM_MIN := 0.20
@@ -151,6 +152,22 @@ func is_interior_view() -> bool:
 	var ch := _target as Character
 	return ch.vessel != null and is_instance_valid(ch.vessel)
 
+## True when the camera follows the player on a zero-g spacewalk outside their vessel.
+func is_eva_view() -> bool:
+	if Game.player_mode != C.PM_ON_FOOT:
+		return false
+	if not _has_target or _target == null or not is_instance_valid(_target):
+		return false
+	if not (_target is Character) or (_target as Character).vessel != null:
+		return false
+	var pv: Variant = Game.player
+	if pv == null or not is_instance_valid(pv) or not (pv is Player):
+		return false
+	var of_v: Variant = (pv as Player).get("onfoot")
+	if of_v is OnFootPlayer and is_instance_valid(of_v):
+		return (of_v as OnFootPlayer).is_eva_outside()
+	return false
+
 ## Mouse wheel nudge: dir > 0 zooms in, dir < 0 zooms out.
 func nudge_zoom(dir: int) -> void:
 	if is_interior_view():
@@ -183,6 +200,8 @@ func _base_zoom() -> float:
 	var mode: int = Game.player_mode
 	if mode == C.PM_ON_FOOT:
 		if _target is Character and (_target as Character).vessel == null:
+			if is_eva_view():
+				return EVA_ZOOM
 			return SURFACE_ZOOM
 		return ON_FOOT_ZOOM
 	if zoom_context > 0.0:

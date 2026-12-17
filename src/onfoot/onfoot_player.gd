@@ -27,6 +27,17 @@ const LOOT_AUTO_REACH := 14.0
 const O2_DRAIN_RATE := 4.0
 const O2_REFILL_RATE := 12.0
 const HAZARD_DRAIN_RATE := 10.0
+# --- EVA / spacewalk tuning ---
+const EVA_EXIT_OFFSET := 22.0        # px outward from the exterior hatch centre
+const EVA_REENTRY_RANGE := 34.0      # px from the exterior hatch to board again
+const EVA_TETHER_RADIUS := 280.0     # safety tether from the ship's centre of mass
+const EVA_MOVE_SPEED := 72.0
+const EVA_BOOST_SPEED := 112.0
+const EVA_ACCEL := 620.0             # snappy suit thrusters; still a little zero-g slide
+const EVA_BRAKE := 300.0             # gentle auto-brake when no movement input
+const EVA_BRAKE_ACTION := 800.0      # Ctrl / sneak: hard suit-thruster brake
+const EVA_O2_DRAIN_RATE := 2.0       # O2 %/s while outside in vacuum
+const EVA_VACUUM_DPS := 12.0         # hp/s once suit O2 is empty
 
 var player: Player = null
 var character: Character = null
@@ -55,6 +66,20 @@ var _mine_acc: float = 0.0
 var _mine_tile: Vector2i = Vector2i(-1, -1)
 var _surface_drops: Array[Dictionary] = []
 var _surface_next_shot: float = -999.0
+# --- EVA / spacewalk state (outside the ship in vacuum) ---
+var eva_active: bool = false
+var eva_vessel: Vessel = null
+var eva_hatch: Door = null
+var eva_hatch_world: Vector2 = Vector2.ZERO
+var eva_outward_local: Vector2 = Vector2.RIGHT
+var eva_outward_world: Vector2 = Vector2.RIGHT
+var eva_vel: Vector2 = Vector2.ZERO
+var _eva_tether: float = EVA_TETHER_RADIUS
+var _eva_prev_hatches_enabled: bool = false
+var _eva_prev_door_open: bool = false
+var _eva_prev_door_locked: bool = false
+var _eva_prev_door_had_timer: bool = false
+var _eva_prev_door_timer: float = 0.0
 # --- base build mode state (on surface) ---
 var build_mode: bool = false
 var build_part_id: String = "outpost_core"
@@ -157,6 +182,7 @@ static func helm_stand_spot(inter: ShipInterior) -> Vector2:
 
 ## The player stood up: `ch` is now walking around inside its vessel (or outside on a surface).
 func on_stand(ch: Character) -> void:
+	_abort_eva()
 	character = ch
 	_cancel_hack()
 	_hack_blocked = false
@@ -174,6 +200,7 @@ func on_stand(ch: Character) -> void:
 
 ## The player sat at a helm: keep the Character reference but stop on-foot bookkeeping.
 func on_seat() -> void:
+	_abort_eva()
 	_cancel_hack()
 	_hack_blocked = false
 	_interact_latch = false
@@ -190,6 +217,7 @@ func on_seat() -> void:
 
 ## Fresh loadout after respawn.
 func on_respawn() -> void:
+	_abort_eva()
 	_cancel_hack()
 	cancel_reload()
 	release_visibility()
@@ -198,6 +226,7 @@ func on_respawn() -> void:
 	reset_loadout()
 
 func forget() -> void:
+	_abort_eva()
 	_cancel_hack()
 	cancel_reload()
 	release_visibility()
@@ -205,6 +234,7 @@ func forget() -> void:
 	_clear_surface_state()
 
 func reset_loadout() -> void:
+	_abort_eva()
 	gadgets = Gadgets.START_COUNTS.duplicate()
 	selected_gadget = "frag"
 	oxygen = 100.0
@@ -340,6 +370,24 @@ func hack_state() -> Dictionary:
 func is_surface_outside() -> bool:
 	return surface_active and _char_valid() and character.vessel == null
 
+## True while the player is on a zero-g spacewalk outside their own vessel.
+func is_eva_outside() -> bool:
+	return eva_active and _char_valid() and character.vessel == null
+
+## World position of the airlock hatch's exterior face (valid during EVA).
+func eva_hatch_world_pos() -> Vector2:
+	if eva_vessel != null and is_instance_valid(eva_vessel) and eva_hatch != null:
+		return eva_vessel.to_global(eva_hatch.pos)
+	return eva_hatch_world
+
+## World position of the tethered vessel's centre of mass (valid during EVA).
+func eva_anchor_world() -> Vector2:
+	if eva_vessel != null and is_instance_valid(eva_vessel):
+		var com_v: Variant = eva_vessel.stats.get("com", null)
+		var local: Vector2 = com_v as Vector2 if com_v is Vector2 else Vector2.ZERO
+		return eva_vessel.to_global(local)
+	return eva_hatch_world
+
 ## Suit oxygen capacity including the o2_cap gear upgrade.
 func o2_capacity() -> float:
 	return Crafting.o2_cap(_inventory())
@@ -406,6 +454,7 @@ func stop_surface_action() -> void:
 	prompt = ""
 	prompt_alt = ""
 	_end_surface_mode()
+	_abort_eva()
 
 func _clear_surface_state() -> void:
 	surface_active = false
@@ -1365,6 +1414,444 @@ func _nearest_walkable_near(planet: Planet, pos: Vector2) -> Vector2:
 	return pos
 
 # =============================================================================================
+# EVA / spacewalk (outside the ship's own exterior airlock hatch, in vacuum)
+# =============================================================================================
+
+func _clear_eva_fields() -> void:
+	eva_active = false
+	eva_vessel = null
+	eva_hatch = null
+	eva_hatch_world = Vector2.ZERO
+	eva_outward_local = Vector2.RIGHT
+	eva_outward_world = Vector2.RIGHT
+	eva_vel = Vector2.ZERO
+	_eva_tether = EVA_TETHER_RADIUS
+	_eva_prev_hatches_enabled = false
+	_eva_prev_door_open = false
+	_eva_prev_door_locked = false
+	_eva_prev_door_had_timer = false
+	_eva_prev_door_timer = 0.0
+
+## Restores the airlock hatch/interior flags saved when the spacewalk began.
+func _restore_eva_hatch() -> void:
+	var v := eva_vessel
+	var h := eva_hatch
+	if v == null or not is_instance_valid(v) or v.is_queued_for_deletion() or h == null:
+		return
+	var inter: ShipInterior = v.get_interior()
+	if inter == null:
+		return
+	if inter.doors.has(h):
+		h.locked = _eva_prev_door_locked
+		if not _eva_prev_door_open and h.open and not h.broken:
+			inter._force_close_door(h, true)
+		if _eva_prev_door_had_timer:
+			inter._auto_timers[h.id] = _eva_prev_door_timer
+		else:
+			inter._auto_timers.erase(h.id)
+	inter.hatches_enabled = _eva_prev_hatches_enabled
+
+## Clears EVA state (restoring the hatch when possible) without moving the Character.
+func _abort_eva(restore_hatch: bool = true) -> void:
+	if restore_hatch and (eva_vessel != null or eva_hatch != null):
+		_restore_eva_hatch()
+	_clear_eva_fields()
+
+func _player_is_landed() -> bool:
+	if player == null or not is_instance_valid(player):
+		return false
+	var raw: Variant = player.get("_landed_planet")
+	if raw != null and is_instance_valid(raw) and raw is Node2D:
+		var lv: Variant = player.get("_landed_vessel")
+		if lv == null or lv == _vessel() or lv == player.get("vessel"):
+			return true
+	return false
+
+func _is_exterior_hatch(dr: Door) -> bool:
+	if dr == null or dr.kind != "hatch" or dr.tiles.is_empty():
+		return false
+	return (dr.room_b < 0 and dr.room_a >= 0) or (dr.room_a < 0 and dr.room_b >= 0)
+
+## Vessel-local outward normal of an exterior hatch (away from its interior room).
+func _exterior_normal_local(inter: ShipInterior, dr: Door) -> Vector2:
+	if inter == null or dr == null or dr.tiles.is_empty():
+		return Vector2.RIGHT
+	inter.is_walkable(dr.tiles[0])  # ensure the interior grid is fresh for tile_room_id lookups
+	var perp := Vector2(0.0, 1.0) if dr.horizontal else Vector2(1.0, 0.0)
+	var inside_room: int = dr.room_a if dr.room_a >= 0 else dr.room_b
+	if inside_room >= 0:
+		for t_v: Variant in dr.tiles:
+			if not (t_v is Vector2i):
+				continue
+			var t: Vector2i = t_v
+			for sgn: float in [1.0, -1.0]:
+				var probe := Vector2i(roundi(float(t.x) + perp.x * sgn), roundi(float(t.y) + perp.y * sgn))
+				if inter.tile_room_id(probe) == inside_room:
+					return -perp * sgn
+		# Fallback: compare the doorway position with the interior room bounds.
+		if inter.rooms.has(inside_room):
+			var b_v: Variant = (inter.rooms[inside_room] as Dictionary).get("bounds", Rect2i())
+			if b_v is Rect2i:
+				var b: Rect2i = b_v
+				var cx := (float(b.position.x) + float(b.size.x) * 0.5) * float(C.ITILE)
+				var cy := (float(b.position.y) + float(b.size.y) * 0.5) * float(C.ITILE)
+				if dr.horizontal:
+					return Vector2(0.0, 1.0 if dr.pos.y >= cy else -1.0)
+				return Vector2(1.0 if dr.pos.x >= cx else -1.0, 0.0)
+	return Vector2(0.0, 1.0)
+
+func _find_near_exterior_hatch(inter: ShipInterior, pos: Vector2) -> Door:
+	var best: Door = null
+	var best_d := INTERACT_RANGE + 0.0001
+	for dr: Door in inter.doors:
+		if not _is_exterior_hatch(dr):
+			continue
+		var d := Hacking.door_dist(dr, pos)
+		if d <= INTERACT_RANGE and d < best_d:
+			best_d = d
+			best = dr
+	return best
+
+func _neutralize_vessel_for_eva(v: Vessel) -> void:
+	if v == null or not is_instance_valid(v):
+		return
+	# Direct property changes only: keep freeze state / dock links / leased-vessel rules intact.
+	var c: Dictionary = v.control
+	c["thrust"] = Vector2.ZERO
+	c["turn"] = 0.0
+	c["fire"] = {}
+	c["boost"] = false
+	c["brake"] = false
+	v.linear_velocity = Vector2.ZERO
+	v.angular_velocity = 0.0
+
+## Leaves the ship through its exterior airlock hatch: Character is reparented to Game.world
+## just outside the hatch while the ship is held still and the hatch stays open.
+func start_eva_exit(door: Door = null) -> bool:
+	if eva_active:
+		return false
+	if not _char_valid() or not character.alive or not character.can_act():
+		return false
+	if player == null or not is_instance_valid(player):
+		return false
+	var v := _vessel()
+	if v == null or v.design == null or v.is_queued_for_deletion():
+		return false
+	var own_v: Variant = player.vessel
+	if not (own_v is Vessel) or own_v != v:
+		return false
+	if _player_is_landed():
+		return false
+	var inter: ShipInterior = v.get_interior()
+	if inter == null:
+		return false
+	var hatch: Door = door
+	if hatch == null or not inter.doors.has(hatch) or not _is_exterior_hatch(hatch):
+		hatch = _find_near_exterior_hatch(inter, character.interior_pos)
+	if hatch == null or not inter.doors.has(hatch) or not _is_exterior_hatch(hatch):
+		return false
+	if Hacking.door_dist(hatch, character.interior_pos) > INTERACT_RANGE + 0.5:
+		return false
+	var outward_local := _exterior_normal_local(inter, hatch)
+	eva_vessel = v
+	eva_hatch = hatch
+	eva_outward_local = outward_local
+	eva_outward_world = v.global_transform.basis_xform(outward_local).normalized()
+	eva_hatch_world = v.to_global(hatch.pos)
+	_neutralize_vessel_for_eva(v)
+	# Enable/open the hatch and hold it open for the whole spacewalk (the auto-close timer would
+	# otherwise seal the airlock 0.8 s after we step outside).
+	_eva_prev_hatches_enabled = inter.hatches_enabled
+	_eva_prev_door_open = hatch.open
+	_eva_prev_door_locked = hatch.locked
+	_eva_prev_door_had_timer = inter._auto_timers.has(hatch.id)
+	_eva_prev_door_timer = float(inter._auto_timers.get(hatch.id, 0.0))
+	inter.hatches_enabled = true
+	if not hatch.broken:
+		hatch.locked = false
+	if not hatch.open:
+		inter._force_open_door(hatch, true)
+	if not hatch.broken:
+		hatch.locked = true
+	inter._auto_timers.erase(hatch.id)
+	# Hide the cutaway interiors while outside; _update_visibility() restores them on re-entry.
+	for hv: Vessel in _touched_vessels:
+		if hv != null and is_instance_valid(hv):
+			hv.interior_visible = false
+	_touched_vessels.clear()
+	v.interior_visible = false
+	# Reparent the Character to the open world just outside the hatch.
+	var exit_world := eva_hatch_world + eva_outward_world * EVA_EXIT_OFFSET
+	character.set_vessel(null, exit_world)
+	character.visible = true
+	character.sneaking = false
+	character.sprinting = false
+	character.vel = Vector2.ZERO
+	character.facing = eva_outward_world.angle()
+	character.queue_redraw()
+	_place_character_world(exit_world)
+	eva_vel = Vector2.ZERO
+	var anchor := eva_anchor_world()
+	_eva_tether = maxf(EVA_TETHER_RADIUS, anchor.distance_to(exit_world) + 80.0)
+	eva_active = true
+	_interaction = {}
+	prompt = ""
+	prompt_alt = ""
+	_interact_latch = true
+	_cancel_hack()
+	cancel_reload()
+	_end_surface_mode()
+	_o2_warn_stage = 0
+	var cam := Game.camera as CameraRig
+	if cam != null and is_instance_valid(cam):
+		cam.set_target(character, Player.ON_FOOT_CAMERA_RADIUS)
+	Ev.toast("Airlock open - spacewalk engaged. Float back to the hatch and press %s to re-enter." % Keys.label("interact"), "info")
+	return true
+
+func _tile_centre(t: Vector2i) -> Vector2:
+	return Vector2((float(t.x) + 0.5) * float(C.ITILE), (float(t.y) + 0.5) * float(C.ITILE))
+
+func _eva_tile_ok(inter: ShipInterior, t: Vector2i, rid: int) -> bool:
+	if not inter.is_walkable(t):
+		return false
+	if inter.prop_kind_at(t) != "":
+		return false
+	if inter.door_at_tile(t) != null:
+		return false
+	if rid >= 0 and inter.tile_room_id(t) != rid:
+		return false
+	return true
+
+## Nearest walkable, prop-free floor tile of the hatch's airlock room, searched BFS outward from
+## the door tiles (falls back to the closest free floor tile anywhere in the ship).
+func _reentry_spot(inter: ShipInterior, hatch: Door) -> Vector2:
+	if inter == null:
+		return Vector2.INF
+	var door_pos := hatch.pos if hatch != null else Vector2.ZERO
+	var rid := -1
+	if hatch != null:
+		rid = hatch.room_a if hatch.room_a >= 0 else hatch.room_b
+	var dirs: Array[Vector2i] = [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)]
+	var visited: Dictionary = {}
+	var seeds: Array[Vector2i] = []
+	if hatch != null:
+		for t_v: Variant in hatch.tiles:
+			if not (t_v is Vector2i):
+				continue
+			var t: Vector2i = t_v
+			for d: Vector2i in dirs:
+				var nb := t + d
+				if visited.has(nb) or not _eva_tile_ok(inter, nb, rid):
+					continue
+				visited[nb] = true
+				seeds.append(nb)
+	if seeds.is_empty() and rid >= 0 and inter.rooms.has(rid):
+		var tiles_v: Variant = (inter.rooms[rid] as Dictionary).get("tiles", [])
+		if tiles_v is Array:
+			for tv: Variant in tiles_v:
+				if not (tv is Vector2i):
+					continue
+				var tt: Vector2i = tv
+				if visited.has(tt) or not _eva_tile_ok(inter, tt, rid):
+					continue
+				visited[tt] = true
+				seeds.append(tt)
+	# Deterministic order: closest to the hatch first, tie-break by y then x.
+	for i in range(seeds.size()):
+		var bi := i
+		for j in range(i + 1, seeds.size()):
+			var da := _tile_centre(seeds[j]).distance_squared_to(door_pos)
+			var db := _tile_centre(seeds[bi]).distance_squared_to(door_pos)
+			if da < db - 1e-6 or (absf(da - db) <= 1e-6 and (seeds[j].y < seeds[bi].y or (seeds[j].y == seeds[bi].y and seeds[j].x < seeds[bi].x))):
+				bi = j
+		if bi != i:
+			var tmp := seeds[i]
+			seeds[i] = seeds[bi]
+			seeds[bi] = tmp
+	var queue: Array[Vector2i] = []
+	queue.append_array(seeds)
+	var qi := 0
+	while qi < queue.size() and qi < 4096:
+		var cur: Vector2i = queue[qi]
+		qi += 1
+		if _eva_tile_ok(inter, cur, rid):
+			return _tile_centre(cur)
+		for d2: Vector2i in dirs:
+			var nb2 := cur + d2
+			if visited.has(nb2) or not _eva_tile_ok(inter, nb2, rid):
+				continue
+			visited[nb2] = true
+			queue.append(nb2)
+	# Last resort: nearest free floor tile anywhere in the ship.
+	var best := Vector2.INF
+	var best_d := INF
+	for rid_v: Variant in inter.rooms:
+		var room: Dictionary = inter.rooms[rid_v]
+		for tv2: Variant in (room.get("tiles", []) as Array):
+			if not (tv2 is Vector2i):
+				continue
+			var t2: Vector2i = tv2
+			if inter.prop_kind_at(t2) != "" or inter.door_at_tile(t2) != null or not inter.is_walkable(t2):
+				continue
+			var c := _tile_centre(t2)
+			var dd := c.distance_squared_to(door_pos)
+			if dd < best_d:
+				best_d = dd
+				best = c
+	return best
+
+## Boards the ship again from EVA: Character is reparented into the airlock interior on a safe
+## walkable tile; hatches/interiors/camera are restored and Player stays ON_FOOT.
+func enter_eva_ship() -> bool:
+	if not eva_active:
+		return false
+	if not _char_valid() or not character.alive:
+		return false
+	var v := eva_vessel
+	if v == null or not is_instance_valid(v) or v.is_queued_for_deletion():
+		return false
+	var inter: ShipInterior = v.get_interior()
+	if inter == null:
+		return false
+	var spot := _reentry_spot(inter, eva_hatch)
+	if not spot.is_finite():
+		return false
+	var face_angle := eva_outward_local.angle()
+	_restore_eva_hatch()
+	_clear_eva_fields()
+	character.set_vessel(v, spot)
+	character.interior_pos = spot
+	character.position = spot
+	character.vel = Vector2.ZERO
+	character.sneaking = false
+	character.sprinting = false
+	character.visible = true
+	character.face_local(face_angle)
+	character.tick_eva_anim(false, 0.0)
+	character.queue_redraw()
+	_interaction = {}
+	prompt = ""
+	prompt_alt = ""
+	_interact_latch = true
+	_o2_warn_stage = 0
+	_update_visibility()
+	_ensure_camera_target()
+	var cam := Game.camera as CameraRig
+	if cam != null and is_instance_valid(cam):
+		cam.set_target(character, Player.ON_FOOT_CAMERA_RADIUS)
+	Ev.toast("Airlock sealed - back aboard.", "good")
+	return true
+
+func _tick_eva_suit(delta: float) -> void:
+	var o2_max: float = maxf(o2_capacity(), 1.0)
+	if Game.is_creative():
+		oxygen = o2_max
+		return
+	oxygen = maxf(0.0, oxygen - EVA_O2_DRAIN_RATE * delta)
+	if oxygen <= 0.0:
+		character.take_damage(EVA_VACUUM_DPS * delta, "vacuum", null)
+		if not character.alive:
+			return
+	if _o2_warn_stage == 0:
+		_o2_warn_stage = 1
+		Ev.toast("Spacewalk: suit oxygen draining. Return to the airlock hatch and press %s." % Keys.label("interact"), "warn")
+	if _o2_warn_stage < 2 and oxygen <= o2_max * 0.25:
+		_o2_warn_stage = 2
+		Ev.toast("Suit oxygen low (%d%%) - re-enter the ship now!" % roundi(oxygen / o2_max * 100.0), "bad")
+	if _o2_warn_stage < 3 and oxygen <= 0.0:
+		_o2_warn_stage = 3
+		Ev.toast("Suit oxygen depleted - vacuum is hurting you! Get back to the airlock!", "bad")
+
+func _tick_eva_movement(delta: float) -> void:
+	var ix: float = 0.0
+	var iy: float = 0.0
+	var can := character.can_act()
+	if can:
+		ix = Input.get_axis("move_left", "move_right")
+		iy = Input.get_axis("move_up", "move_down")
+	var dir := Vector2(ix, iy)
+	if dir.length_squared() > 1.0:
+		dir = dir.normalized()
+	var boosting: bool = can and Input.is_action_pressed("sprint")
+	var braking: bool = can and Input.is_action_pressed("sneak")
+	var speed: float = EVA_BOOST_SPEED if boosting else EVA_MOVE_SPEED
+	if not can or braking:
+		eva_vel = eva_vel.move_toward(Vector2.ZERO, EVA_BRAKE_ACTION * delta)
+	elif dir.length_squared() > 0.0001:
+		eva_vel = eva_vel.move_toward(dir * speed, EVA_ACCEL * delta)
+	else:
+		eva_vel = eva_vel.move_toward(Vector2.ZERO, EVA_BRAKE * delta)
+	var pos := character.world_pos()
+	pos += eva_vel * delta
+	if eva_vessel != null and is_instance_valid(eva_vessel):
+		var anchor := eva_anchor_world()
+		var off := pos - anchor
+		var dist := off.length()
+		if dist > _eva_tether and dist > 0.0001:
+			var n := off / dist
+			pos = anchor + n * _eva_tether
+			var vn := eva_vel.dot(n)
+			if vn > 0.0:
+				eva_vel -= n * vn
+	_place_character_world(pos)
+	character.vel = eva_vel
+	character.sneaking = false
+	var moving: bool = eva_vel.length() > 2.0 or dir.length_squared() > 0.0001
+	character.sprinting = boosting and moving
+	character.tick_eva_anim(moving, delta)
+	# Face the cursor, or the drift direction when the cursor sits on top of the character.
+	var to_aim := aim_world() - pos
+	if to_aim.length_squared() > 9.0:
+		character.face_local(to_aim.angle())
+	elif eva_vel.length_squared() > 1.0:
+		character.face_local(eva_vel.angle())
+
+func _tick_eva_interaction() -> void:
+	var near := false
+	if eva_vessel != null and is_instance_valid(eva_vessel):
+		near = character.world_pos().distance_to(eva_hatch_world_pos()) <= EVA_REENTRY_RANGE
+	if near:
+		prompt = "%s: Re-enter ship" % Keys.label("interact")
+	else:
+		prompt = ""
+	prompt_alt = ""
+	var down: bool = Input.is_action_pressed("interact")
+	if not down:
+		_interact_latch = false
+	if GuideUI.interact_blocked():
+		_interact_latch = true
+		return
+	var just: bool = Input.is_action_just_pressed("interact") and not _interact_latch
+	if near and just and character.can_act():
+		enter_eva_ship()
+
+## Keeps the tethered vessel drift-free for the whole spacewalk (frozen/docked vessels are left
+## alone so dock links and leased/frozen rules stay untouched).
+func _hold_eva_vessel() -> void:
+	var v := eva_vessel
+	if v == null or not is_instance_valid(v) or v.is_queued_for_deletion():
+		return
+	if v.freeze:
+		return
+	_neutralize_vessel_for_eva(v)
+
+func _tick_eva(delta: float) -> void:
+	_end_surface_mode()
+	_interaction = {}
+	prompt = ""
+	prompt_alt = ""
+	character.tick(delta)
+	if not character.alive:
+		return
+	_tick_eva_suit(delta)
+	if not character.alive or not eva_active:
+		return
+	_hold_eva_vessel()
+	_ensure_camera_target()
+	_tick_eva_movement(delta)
+	_tick_eva_interaction()
+
+# =============================================================================================
 # Per-tick simulation
 # =============================================================================================
 
@@ -1382,9 +1869,14 @@ func _physics_process(delta: float) -> void:
 		prompt = ""
 		prompt_alt = ""
 		_stop_mining()
+		if eva_active:
+			_abort_eva()
 		return
 	var pa: PauseAim = player.pause_aim
 	if pa != null and (pa.active or pa.executing):
+		return
+	if eva_active:
+		_tick_eva(delta)
 		return
 	var planet := _surface_planet()
 	if planet != null:
@@ -1731,6 +2223,18 @@ func _scan_interaction() -> void:
 				t2["dist"] = d2
 				best = t2
 				best_d = d2
+	# Own ship's exterior airlock hatch: step out for a spacewalk while in space (not landed).
+	if own is Vessel and own == v and not _player_is_landed():
+		var hatch := _find_near_exterior_hatch(inter, pos)
+		if hatch != null:
+			var dh := Hacking.door_dist(hatch, pos)
+			if dh <= INTERACT_RANGE and dh < best_d:
+				best = {
+					"type": "eva_exit",
+					"prompt": "%s: Exit to spacewalk" % key,
+					"hold": false, "duration": 0.0, "door": hatch, "dist": dh,
+				}
+				best_d = dh
 	# Hired crew aboard your ship: walking up and pressing F talks to them.
 	if Game.has_meta("ship_crew"):
 		var sc_v: Variant = Game.get_meta("ship_crew")
@@ -1771,6 +2275,15 @@ func _handle_interaction(delta: float) -> void:
 		return
 	var typ := str(t.get("type", ""))
 	var key_just: bool = Input.is_action_just_pressed("interact") and not _interact_latch
+	if typ == "eva_exit":
+		_cancel_hack()
+		if key_just:
+			var dv: Variant = t.get("door", null)
+			if dv is Door:
+				start_eva_exit(dv as Door)
+			else:
+				start_eva_exit(null)
+		return
 	if typ == "sit":
 		_cancel_hack()
 		if key_just and player != null and is_instance_valid(player):

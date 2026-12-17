@@ -335,6 +335,11 @@ func _transfer_into(other: Vessel, wp: Vector2) -> bool:
 		return true
 	return false
 
+## Zero-g / EVA animation tick: no interior to collide with, just drive the walk/idle frames.
+func tick_eva_anim(moving: bool, delta: float) -> void:
+	_check_visual_flags()
+	_set_moving_anim(moving, delta)
+
 func _set_moving_anim(moving: bool, delta: float) -> void:
 	if moving:
 		_anim_time += delta
