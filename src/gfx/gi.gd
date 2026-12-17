@@ -10,15 +10,21 @@ extends Node
 ##   2. a jump-flooding distance field of the occluder map,
 ##   3. K radiance-cascade levels coarse -> fine: each probe traces its interval with sphere
 ##      tracing against the distance field, samples the lit world texture / emitter map at
-##      the first hit or interval end, and, if unblocked, adds the two child angular bins of
-##      the already-rendered coarser level,
-##   4. a scalar irradiance map (angular average of the finest cascade),
+##      the first hit or interval end (soft-clamped HDR firefly limit, optional 4-tap endpoint
+##      AA for RT/PATH), and, if unblocked, adds the two child angular bins of the
+##      already-rendered coarser level,
+##   4. a raw scalar irradiance collapse (angular average of the finest cascade) and a temporal
+##      resolve pass that blends it with reprojected history (component-wise camera transform,
+##      3x3 neighborhood clamp + disocclusion confidence) into ping-pong irradiance targets;
+##      history is reset on build/quality/mode/resize/re-enable/teardown, emitter or falloff
+##      changes, explicit reset and large camera jumps/teleports,
 ##   5. a multiply-blend overlay above the world display in the root viewport.
 ## All helper viewports live under world_viewport's parent so that they render AFTER the
 ## world viewport and BEFORE the root viewport in the same frame (Godot draws siblings in
-## tree order and parents after children). This keeps the GI same-frame: no lag, no ghosting,
-## no feedback loop. When disabled every helper viewport is UPDATE_DISABLED and the overlay
-## is hidden: zero cost.
+## tree order and parents after children). This keeps the GI same-frame: the temporal target,
+## irradiance collapse and cascades render before the overlay reads the new resolved texture in
+## the same frame. When disabled every helper viewport is UPDATE_DISABLED and the overlay is
+## hidden: zero cost.
 
 const SHADER_DIR := "res://src/gfx/shaders/"
 
@@ -33,18 +39,36 @@ const QUALITY_MAX := 4
 
 ## base: level-0 probe spacing in view pixels; levels: number of cascades;
 ## r0: length of the level-0 ray interval in view pixels (doubles each level);
-## df_scale: distance-field resolution relative to the world viewport.
+## df_scale: distance-field resolution relative to the world viewport;
+## endpoint_aa: 1.0 = 4-tap screen-space AA on scene hit/endpoint samples (RT/PATH).
 const QUALITY_CFG := {
-	QUALITY_LOW: {"base": 8.0, "levels": 4, "r0": 32.0, "df_scale": 0.125, "hit_frac": 1.1, "min_frac": 0.4},
-	QUALITY_HIGH: {"base": 4.0, "levels": 6, "r0": 16.0, "df_scale": 0.25, "hit_frac": 0.9, "min_frac": 0.35},
-	QUALITY_RT: {"base": 3.0, "levels": 7, "r0": 12.0, "df_scale": 0.25, "hit_frac": 0.85, "min_frac": 0.3},
-	QUALITY_PATH: {"base": 2.5, "levels": 7, "r0": 10.0, "df_scale": 0.375, "hit_frac": 0.8, "min_frac": 0.28},
+	QUALITY_LOW: {"base": 8.0, "levels": 4, "r0": 32.0, "df_scale": 0.125, "hit_frac": 1.1, "min_frac": 0.4, "endpoint_aa": 0.0},
+	QUALITY_HIGH: {"base": 4.0, "levels": 6, "r0": 16.0, "df_scale": 0.25, "hit_frac": 0.9, "min_frac": 0.35, "endpoint_aa": 0.0},
+	QUALITY_RT: {"base": 3.0, "levels": 7, "r0": 12.0, "df_scale": 0.25, "hit_frac": 0.85, "min_frac": 0.3, "endpoint_aa": 1.0},
+	QUALITY_PATH: {"base": 2.5, "levels": 7, "r0": 10.0, "df_scale": 0.375, "hit_frac": 0.8, "min_frac": 0.28, "endpoint_aa": 1.0},
 }
+## Temporal irradiance resolve per quality: hist = history blend weight (0 = none),
+## spatial = mix toward a mild 3x3 Gaussian of this tick's irradiance (0 = off).
+const TEMPORAL_CFG := {
+	QUALITY_LOW: {"hist": 0.0, "spatial": 0.0},
+	QUALITY_HIGH: {"hist": 0.65, "spatial": 0.0},
+	QUALITY_RT: {"hist": 0.82, "spatial": 0.35},
+	QUALITY_PATH: {"hist": 0.88, "spatial": 0.35},
+}
+## Soft luminance clamp applied to scene/emitter radiance in the cascade trace shader:
+## values below the knee pass through untouched, extreme HDR fireflies compress towards max.
+const RADIANCE_SOFT_KNEE := 2.0
+const RADIANCE_SOFT_MAX := 6.0
+## Temporal history reset thresholds: a tick whose camera cut/teleport shifts the view by more than
+## this fraction of the larger view dimension, or changes zoom by more than this ratio, drops
+## history instead of smearing the old room across the new view.
+const TEMPORAL_MAX_SHIFT_FRAC := 0.20
+const TEMPORAL_MAX_ZOOM_RATIO := 1.18
 const N0 := 8                 # angular bins at level 0 (doubles every level)
 const OCCL_SCALE := 0.25      # occluder / emitter map resolution relative to the world viewport
 const OCCL_GROW_VIEW_PX := 2.0  # grow occluders by half an occluder-map texel so thin walls survive
-## Cap GI's 19-pass radiance cascade updates to 60 Hz in windowed mode; intermediate high-FPS
-## frames reuse the latest irradiance buffer with camera-delta UV reprojection (zero lag).
+## Cap GI's radiance cascade updates to 60 Hz in windowed mode; intermediate high-FPS frames
+## reuse the latest resolved irradiance buffer with exact camera reprojection (zero lag).
 const GI_MAX_HZ := 60.0
 
 ## Master switch. false = fully off, zero per-frame cost (all passes disabled, overlay hidden).
@@ -116,8 +140,18 @@ var _em_proxy: EmitterProxy = null
 var _jfa_vps: Array[SubViewport] = []
 var _level_vps: Array[SubViewport] = []
 var _level_mats: Array[ShaderMaterial] = []
-var _irr_vp: SubViewport = null
-var _irr_mat: ShaderMaterial = null
+var _irr_raw_vp: SubViewport = null
+var _irr_raw_mat: ShaderMaterial = null
+var _irr_vps: Array[SubViewport] = []
+var _irr_mats: Array[ShaderMaterial] = []
+var _irr_vp: SubViewport = null        # alias to the latest resolved output viewport
+var _irr_cur: int = -1                  # index of the latest resolved output in _irr_vps
+var _temporal_hist_weight: float = 0.0
+var _temporal_spatial: float = 0.0
+var _history_valid: bool = false
+var _history_reset_count: int = 0
+var _prev_tick_ct: Transform2D = Transform2D.IDENTITY
+var _has_prev_tick_ct: bool = false
 var _occ_size: Vector2i = Vector2i.ZERO
 var _df_size: Vector2i = Vector2i.ZERO
 var _grid0: Vector2i = Vector2i.ZERO
@@ -128,8 +162,7 @@ var _cur_zoom: Vector2 = Vector2.ONE
 var _gi_accum: float = 0.0
 var _gi_dirty: bool = true
 var _step_frame: bool = true
-var _last_gi_origin: Vector2 = Vector2.ZERO
-var _has_gi_origin: bool = false
+var _last_uv_scale: Vector2 = Vector2.ONE
 var _last_uv_offset: Vector2 = Vector2.ZERO
 
 
@@ -228,13 +261,93 @@ func get_level_count() -> int:
 func get_pass_count() -> int:
 	if not _built:
 		return 0
-	return 2 + _jfa_vps.size() + _level_vps.size() + 1
+	# 2 maps + JFA chain + cascade levels + raw irradiance collapse + 2 temporal ping-pong targets
+	# (only the active temporal target renders per windowed tick; the other holds history)
+	return 2 + _jfa_vps.size() + _level_vps.size() + 3
+
+## All helper SubViewports that make up the GI pass chain (occluders, emitters, distance field,
+## cascade levels, raw irradiance and both temporal ping-pong irradiance targets).
+func get_pass_viewports() -> Array[SubViewport]:
+	var out: Array[SubViewport] = []
+	if not _built:
+		return out
+	if _occ_vp != null and is_instance_valid(_occ_vp):
+		out.append(_occ_vp)
+	if _em_vp != null and is_instance_valid(_em_vp):
+		out.append(_em_vp)
+	for vp: SubViewport in _jfa_vps:
+		if vp != null and is_instance_valid(vp):
+			out.append(vp)
+	for vp: SubViewport in _level_vps:
+		if vp != null and is_instance_valid(vp):
+			out.append(vp)
+	if _irr_raw_vp != null and is_instance_valid(_irr_raw_vp):
+		out.append(_irr_raw_vp)
+	for vp: SubViewport in _irr_vps:
+		if vp != null and is_instance_valid(vp):
+			out.append(vp)
+	return out
 
 func get_irradiance_size() -> Vector2i:
 	return _grid0 if _built else Vector2i.ZERO
 
 func get_overlay() -> ColorRect:
 	return _overlay
+
+## True while a previous resolved irradiance frame is available for temporal reprojection.
+func is_history_valid() -> bool:
+	return _history_valid
+
+## Monotonic count of temporal history invalidations (builds, mode/quality/resize rebuilds,
+## re-enable, explicit reset, emitter/falloff changes, cuts/teleports). Tests use deltas.
+func get_history_reset_count() -> int:
+	return _history_reset_count
+
+## Drops temporal irradiance history so the next GI tick outputs the current frame unblended
+## (e.g. after an external warp/teleport that the camera-jump heuristic might not catch).
+func reset_history() -> void:
+	_invalidate_history()
+
+## Exact axis-aligned map from current view pixels to previous view pixels:
+##   old_px = scale * cur_px + offset
+## computed from the two world-view canvas transforms. Handles the angled 2.5D camera's
+## non-uniform zoom component-wise. valid=false if either transform has rotation/skew, a
+## non-positive/degenerate scale, or is non-invertible.
+static func compute_reprojection(old_ct: Transform2D, new_ct: Transform2D, view_size: Vector2) -> Dictionary:
+	if absf(new_ct.determinant()) < 0.0000001:
+		return {"valid": false, "scale": Vector2.ONE, "offset": Vector2.ZERO}
+	var rel: Transform2D = old_ct * new_ct.affine_inverse()
+	var eps: float = 0.0001
+	var sx: float = rel.x.x
+	var sy: float = rel.y.y
+	var valid: bool = true
+	if absf(rel.x.y) > eps or absf(rel.y.x) > eps:
+		valid = false
+	if sx <= 0.000001 or sy <= 0.000001:
+		valid = false
+	if view_size.x <= 0.0 or view_size.y <= 0.0:
+		valid = false
+	if not valid:
+		return {"valid": false, "scale": Vector2.ONE, "offset": Vector2.ZERO}
+	return {"valid": true, "scale": Vector2(sx, sy), "offset": rel.origin}
+
+## True when a GI tick should drop temporal history instead of reprojecting it: invalid transform
+## (rotation/skew/collapse), a large zoom cut, or a large view shift (teleport / room cut).
+static func temporal_should_reset(old_ct: Transform2D, new_ct: Transform2D, view_size: Vector2) -> bool:
+	var r: Dictionary = compute_reprojection(old_ct, new_ct, view_size)
+	if not bool(r["valid"]):
+		return true
+	var s: Vector2 = r["scale"]
+	if s.x > TEMPORAL_MAX_ZOOM_RATIO or s.y > TEMPORAL_MAX_ZOOM_RATIO \
+			or s.x < 1.0 / TEMPORAL_MAX_ZOOM_RATIO or s.y < 1.0 / TEMPORAL_MAX_ZOOM_RATIO:
+		return true
+	var off: Vector2 = r["offset"]
+	# Shift of the view centre in view pixels (offset is the shift of the top-left corner).
+	var center_shift := Vector2(
+		off.x + (s.x - 1.0) * view_size.x * 0.5,
+		off.y + (s.y - 1.0) * view_size.y * 0.5)
+	var limit: float = maxf(view_size.x, view_size.y) * TEMPORAL_MAX_SHIFT_FRAC
+	return absf(center_shift.x) > limit or absf(center_shift.y) > limit
 
 
 # =========================================================================================
@@ -367,11 +480,16 @@ func _on_props_changed() -> void:
 
 
 func _set_active(on: bool) -> void:
-	_active = on and _built
-	_gi_dirty = true
-	_gi_accum = 0.0
-	_step_frame = _active
-	_has_gi_origin = false
+	var next_active: bool = on and _built
+	var changed: bool = next_active != _active
+	_active = next_active
+	if changed:
+		_gi_dirty = true
+		_gi_accum = 0.0
+		_step_frame = _active
+		_irr_cur = -1
+		_has_prev_tick_ct = false
+		_invalidate_history()
 	if _built:
 		var mode: int = SubViewport.UPDATE_ALWAYS if _active else SubViewport.UPDATE_DISABLED
 		_set_all_vp_modes(mode)
@@ -387,6 +505,11 @@ func _set_active(on: bool) -> void:
 		_pre_connected = false
 
 
+func _invalidate_history() -> void:
+	_history_valid = false
+	_history_reset_count += 1
+
+
 func _set_all_vp_modes(mode: int) -> void:
 	if _occ_vp != null and is_instance_valid(_occ_vp):
 		_occ_vp.render_target_update_mode = mode
@@ -398,8 +521,90 @@ func _set_all_vp_modes(mode: int) -> void:
 	for vp: SubViewport in _level_vps:
 		if is_instance_valid(vp):
 			vp.render_target_update_mode = mode
-	if _irr_vp != null and is_instance_valid(_irr_vp):
-		_irr_vp.render_target_update_mode = mode
+	if _irr_raw_vp != null and is_instance_valid(_irr_raw_vp):
+		_irr_raw_vp.render_target_update_mode = mode
+	for vp: SubViewport in _irr_vps:
+		if is_instance_valid(vp):
+			vp.render_target_update_mode = mode
+
+
+func _apply_overlay_reproj(scale: Vector2, offset_uv: Vector2) -> void:
+	if _overlay_mat == null:
+		return
+	if scale != _last_uv_scale:
+		_overlay_mat.set_shader_parameter("uv_scale", scale)
+		_last_uv_scale = scale
+	if offset_uv != _last_uv_offset:
+		_overlay_mat.set_shader_parameter("uv_offset", offset_uv)
+		_last_uv_offset = offset_uv
+
+
+## Intermediate high-FPS frame: skip all GI SubViewport passes and reproject the overlay UVs
+## with the exact last-tick -> current-frame camera transform (component-wise zoom + offset).
+## If the camera jumped/cut between ticks, hide the stale map this frame and force a fresh tick.
+func _apply_intermediate_reprojection(world_ct: Transform2D, view_size: Vector2) -> void:
+	if not _has_prev_tick_ct or _overlay_mat == null:
+		_gi_dirty = true
+		if _overlay != null and is_instance_valid(_overlay):
+			_overlay.visible = false
+		return
+	var r: Dictionary = compute_reprojection(_prev_tick_ct, world_ct, view_size)
+	var stale: bool = not bool(r["valid"]) \
+		or temporal_should_reset(_prev_tick_ct, world_ct, view_size)
+	if stale:
+		_gi_dirty = true
+		_invalidate_history()
+		if _overlay != null and is_instance_valid(_overlay):
+			_overlay.visible = false
+		return
+	if _overlay != null and is_instance_valid(_overlay) and not _overlay.visible:
+		_overlay.visible = true
+	var scale: Vector2 = r["scale"]
+	var off: Vector2 = r["offset"]
+	_apply_overlay_reproj(scale, Vector2(off.x / view_size.x, off.y / view_size.y))
+
+
+## Begins a GI tick: configures the temporal irradiance ping-pong target (current raw map +
+## reprojected previous resolved map, or history_valid=0 after resets), points the overlay at the
+## new target, and keeps only that target viewport rendering in windowed mode.
+func _begin_gi_tick(world_ct: Transform2D, view_size: Vector2, headless: bool) -> void:
+	var scale := Vector2.ONE
+	var offset := Vector2.ZERO
+	if _has_prev_tick_ct:
+		if _history_valid and temporal_should_reset(_prev_tick_ct, world_ct, view_size):
+			_invalidate_history()
+		var r: Dictionary = compute_reprojection(_prev_tick_ct, world_ct, view_size)
+		if bool(r["valid"]):
+			scale = r["scale"]
+			offset = r["offset"]
+		else:
+			_invalidate_history()
+	else:
+		_invalidate_history()
+	_prev_tick_ct = world_ct
+	_has_prev_tick_ct = true
+
+	var target: int = 0 if _irr_cur < 0 else (1 - _irr_cur)
+	var hist_idx: int = _irr_cur
+	var use_hist: bool = _history_valid and hist_idx >= 0
+	var tmat: ShaderMaterial = _irr_mats[target]
+	tmat.set_shader_parameter("cur_tex", _irr_raw_vp.get_texture())
+	if use_hist:
+		tmat.set_shader_parameter("hist_tex", _irr_vps[hist_idx].get_texture())
+		tmat.set_shader_parameter("history_valid", 1.0)
+	else:
+		tmat.set_shader_parameter("hist_tex", _irr_raw_vp.get_texture())
+		tmat.set_shader_parameter("history_valid", 0.0)
+	tmat.set_shader_parameter("reproj_scale", scale)
+	tmat.set_shader_parameter("reproj_offset", offset)
+	if not headless:
+		for i: int in _irr_vps.size():
+			_irr_vps[i].render_target_update_mode = SubViewport.UPDATE_ONCE if i == target else SubViewport.UPDATE_DISABLED
+	if _overlay_mat != null:
+		_overlay_mat.set_shader_parameter("irr_tex", _irr_vps[target].get_texture())
+	_irr_cur = target
+	_irr_vp = _irr_vps[target]
+	_history_valid = true
 
 
 ## Called by RenderingServer right before the frame is rendered: after all _process calls
@@ -418,28 +623,21 @@ func _on_frame_pre_draw() -> void:
 	var view_size := Vector2(w, h)
 	# The world viewport's own canvas transform is the exact world -> view transform the
 	# world is being rendered with this frame (it already includes camera smoothing,
-	# limits, offset, physics interpolation and zoom). Map it to occluder-map pixels.
+	# limits, offset, physics interpolation and zoom + 2.5D vertical foreshortening).
 	var world_ct: Transform2D = _world_vp.canvas_transform
-	if DisplayServer.get_name() != "headless":
+	var headless: bool = DisplayServer.get_name() == "headless"
+	if not headless:
 		if not _step_frame:
-			# Intermediate high-FPS frame: skip all 19 GI SubViewport passes and reproject UV.
-			if _overlay_mat != null and _has_gi_origin:
-				var delta_px: Vector2 = _last_gi_origin - world_ct.origin
-				var uv_off := Vector2(delta_px.x / w, delta_px.y / h)
-				if uv_off != _last_uv_offset:
-					_overlay_mat.set_shader_parameter("uv_offset", uv_off)
-					_last_uv_offset = uv_off
+			_apply_intermediate_reprojection(world_ct, view_size)
 			return
 		# Active 60 Hz GI tick: schedule a single render pass on each helper viewport.
-		_last_gi_origin = world_ct.origin
-		_has_gi_origin = true
-		if _overlay_mat != null and _last_uv_offset != Vector2.ZERO:
-			_overlay_mat.set_shader_parameter("uv_offset", Vector2.ZERO)
-			_last_uv_offset = Vector2.ZERO
+		_apply_overlay_reproj(Vector2.ONE, Vector2.ZERO)
 		_set_all_vp_modes(SubViewport.UPDATE_ONCE)
 		var has_em_now: bool = _em_pos.size() > 0
 		if not has_em_now and _em_vp != null and is_instance_valid(_em_vp):
 			_em_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		if _overlay != null and is_instance_valid(_overlay):
+			_overlay.visible = true
 
 	var zoom: Vector2 = world_ct.get_scale()
 	_cur_zoom = Vector2(maxf(absf(zoom.x), 0.0001), maxf(absf(zoom.y), 0.0001))
@@ -453,6 +651,10 @@ func _on_frame_pre_draw() -> void:
 	var em_val: float = 1.0 if has_em else 0.0
 	var size_changed: bool = size != _last_view_size
 	if size_changed or em_val != _last_em_val or falloff_scale != _last_falloff:
+		# Emitter presence or falloff changes alter the lighting field discontinuously enough that
+		# stale temporal history is not useful: drop it (mode/resize rebuilds already reset).
+		if not size_changed and (em_val != _last_em_val or falloff_scale != _last_falloff):
+			_invalidate_history()
 		for k: int in _levels:
 			var mat: ShaderMaterial = _level_mats[k]
 			if size_changed:
@@ -470,7 +672,11 @@ func _on_frame_pre_draw() -> void:
 		_last_strength = strength
 		_last_max_boost = max_boost
 
-	if DisplayServer.get_name() == "headless":
+	# Temporal irradiance resolve target + overlay irr_tex swap (same-frame: the target viewport
+	# renders before the root overlay reads it).
+	_begin_gi_tick(world_ct, view_size, headless)
+
+	if headless:
 		var want_em_update: bool = has_em
 		if want_em_update != _em_update_on:
 			_em_update_on = want_em_update
@@ -505,7 +711,11 @@ func _teardown() -> void:
 	_occ_vp = null
 	_em_vp = null
 	_irr_vp = null
-	_irr_mat = null
+	_irr_raw_vp = null
+	_irr_raw_mat = null
+	_irr_vps.clear()
+	_irr_mats.clear()
+	_irr_cur = -1
 	_jfa_vps.clear()
 	_level_vps.clear()
 	_level_mats.clear()
@@ -515,11 +725,16 @@ func _teardown() -> void:
 	_host = null
 	_active = false
 	_em_update_on = false
+	_history_valid = false
+	_has_prev_tick_ct = false
+	_prev_tick_ct = Transform2D.IDENTITY
 	_last_view_size = Vector2i.ZERO
 	_last_em_val = -1.0
 	_last_falloff = -1.0
 	_last_strength = -1.0
 	_last_max_boost = -1.0
+	_last_uv_scale = Vector2.ONE
+	_last_uv_offset = Vector2.ZERO
 
 
 func _build(host: Node, q: int, size: Vector2i) -> void:
@@ -535,6 +750,10 @@ func _build(host: Node, q: int, size: Vector2i) -> void:
 	_host = host
 	_built_quality = q
 	_built_size = size
+	_irr_cur = -1
+	_has_prev_tick_ct = false
+	_prev_tick_ct = Transform2D.IDENTITY
+	_invalidate_history()
 	_white_tex = _make_white_tex()
 	_grad_tex = _make_grad_tex()
 	_pass_root = Node.new()
@@ -634,6 +853,9 @@ func _build(host: Node, q: int, size: Vector2i) -> void:
 		mat.set_shader_parameter("hit_eps", hit_eps)
 		mat.set_shader_parameter("min_step", min_step)
 		mat.set_shader_parameter("end_falloff", falloff_scale)
+		mat.set_shader_parameter("endpoint_aa", float(cfg.get("endpoint_aa", 0.0)))
+		mat.set_shader_parameter("radiance_knee", RADIANCE_SOFT_KNEE)
+		mat.set_shader_parameter("radiance_max", RADIANCE_SOFT_MAX)
 		if k < _levels - 1:
 			mat.set_shader_parameter("child_tex", _level_vps[k + 1].get_texture())
 			var cg: Vector2i = k_grids[k + 1]
@@ -645,15 +867,41 @@ func _build(host: Node, q: int, size: Vector2i) -> void:
 		_level_vps[k] = vp
 		_level_mats[k] = mat
 
-	# --- irradiance collapse ---
+	# --- irradiance collapse (raw probe grid) ---
 	_grid0 = k_grids[0]
-	_irr_vp = _make_vp("GIIrradiance", _grid0)
-	_irr_mat = ShaderMaterial.new()
-	_irr_mat.shader = load(SHADER_DIR + "irradiance.gdshader") as Shader
-	_irr_mat.set_shader_parameter("m0_tex", _level_vps[0].get_texture())
-	_irr_mat.set_shader_parameter("m0_size", Vector2(_grid0.x * N0, _grid0.y))
-	_irr_mat.set_shader_parameter("irr_size", Vector2(_grid0))
-	_attach_rect(_irr_vp, _irr_mat)
+	_irr_raw_vp = _make_vp("GIIrradianceRaw", _grid0)
+	_irr_raw_mat = ShaderMaterial.new()
+	_irr_raw_mat.shader = load(SHADER_DIR + "irradiance.gdshader") as Shader
+	_irr_raw_mat.set_shader_parameter("m0_tex", _level_vps[0].get_texture())
+	_irr_raw_mat.set_shader_parameter("m0_size", Vector2(_grid0.x * N0, _grid0.y))
+	_irr_raw_mat.set_shader_parameter("irr_size", Vector2(_grid0))
+	_attach_rect(_irr_raw_vp, _irr_raw_mat)
+
+	# --- temporal irradiance resolve: ping-pong targets (previous resolved -> next resolved) ---
+	var tcfg: Dictionary = TEMPORAL_CFG[q]
+	_temporal_hist_weight = float(tcfg["hist"])
+	_temporal_spatial = float(tcfg["spatial"])
+	var temporal_shader: Shader = load(SHADER_DIR + "temporal_irradiance.gdshader") as Shader
+	_irr_vps.clear()
+	_irr_mats.clear()
+	for i: int in 2:
+		var tvp: SubViewport = _make_vp("GIIrradiance%d" % i, _grid0)
+		var tmat := ShaderMaterial.new()
+		tmat.shader = temporal_shader
+		tmat.set_shader_parameter("cur_tex", _irr_raw_vp.get_texture())
+		tmat.set_shader_parameter("hist_tex", _irr_raw_vp.get_texture())
+		tmat.set_shader_parameter("view_size", Vector2(w, h))
+		tmat.set_shader_parameter("irr_size", Vector2(_grid0))
+		tmat.set_shader_parameter("probe", Vector2(_base, _base))
+		tmat.set_shader_parameter("history_weight", _temporal_hist_weight)
+		tmat.set_shader_parameter("spatial_mix", _temporal_spatial)
+		tmat.set_shader_parameter("history_valid", 0.0)
+		tmat.set_shader_parameter("reproj_scale", Vector2.ONE)
+		tmat.set_shader_parameter("reproj_offset", Vector2.ZERO)
+		_attach_rect(tvp, tmat)
+		_irr_vps.append(tvp)
+		_irr_mats.append(tmat)
+	_irr_vp = _irr_vps[0]
 
 	# --- multiply overlay in the root viewport, right above the world texture ---
 	_build_overlay(host, w, h)
@@ -687,13 +935,17 @@ func _build_overlay(host: Node, w: float, h: float) -> void:
 	_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_overlay_mat = ShaderMaterial.new()
 	_overlay_mat.shader = load(SHADER_DIR + "composite.gdshader") as Shader
-	_overlay_mat.set_shader_parameter("irr_tex", _irr_vp.get_texture())
+	_overlay_mat.set_shader_parameter("irr_tex", _irr_vps[0].get_texture())
 	_overlay_mat.set_shader_parameter("occ_tex", _occ_vp.get_texture())
 	_overlay_mat.set_shader_parameter("view_size", Vector2(w, h))
 	_overlay_mat.set_shader_parameter("probe", Vector2(_base, _base))
 	_overlay_mat.set_shader_parameter("irr_size", Vector2(_grid0))
 	_overlay_mat.set_shader_parameter("strength", strength)
 	_overlay_mat.set_shader_parameter("max_boost", max_boost)
+	_overlay_mat.set_shader_parameter("uv_scale", Vector2.ONE)
+	_overlay_mat.set_shader_parameter("uv_offset", Vector2.ZERO)
+	_last_uv_scale = Vector2.ONE
+	_last_uv_offset = Vector2.ZERO
 	_overlay.material = _overlay_mat
 	layer.add_child(_overlay)
 	_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)

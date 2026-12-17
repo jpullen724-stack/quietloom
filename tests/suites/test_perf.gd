@@ -158,15 +158,13 @@ func _test_gi_tier_mapping(t: TestCtx) -> void:
 	t.eq(GI.perf_adjusted_quality(GI.QUALITY_OFF, 0), GI.QUALITY_OFF, "tier 0 keeps GI off")
 
 func _check_gi_modes(t: TestCtx, gi: GI, want: int, msg: String) -> void:
-	var vps: Array = [gi._occ_vp, gi._em_vp, gi._irr_vp]
-	vps.append_array(gi._jfa_vps)
-	vps.append_array(gi._level_vps)
-	var all_ok: bool = vps.size() > 4
-	for vp_v: Variant in vps:
-		if vp_v == null or not is_instance_valid(vp_v as Object):
+	var vps: Array[SubViewport] = gi.get_pass_viewports()
+	var all_ok: bool = vps.size() > 4 and vps.size() == gi.get_pass_count()
+	for vp_v: SubViewport in vps:
+		if vp_v == null or not is_instance_valid(vp_v):
 			all_ok = false
 			continue
-		if (vp_v as SubViewport).render_target_update_mode != want:
+		if vp_v.render_target_update_mode != want:
 			all_ok = false
 	t.ok(all_ok, msg)
 
@@ -196,7 +194,7 @@ func _test_gi_adaptive(t: TestCtx) -> void:
 	t.ok(gi.is_active(), "Ultra + tier 0: GI active")
 	t.eq(gi.get_built_quality(), GI.QUALITY_HIGH, "Ultra + tier 0 builds QUALITY_HIGH")
 	t.eq(gi.get_level_count(), 6, "tier 0 high GI has 6 cascade levels")
-	t.eq(gi.get_pass_count(), 17, "tier 0 high GI pass count unchanged")
+	t.eq(gi.get_pass_count(), 19, "tier 0 high GI pass count includes raw irradiance + 2 temporal ping-pong targets")
 	_check_gi_modes(t, gi, SubViewport.UPDATE_ALWAYS, "tier 0: all GI passes update")
 
 	Settings.set_perf_tier(1, "test")
@@ -217,7 +215,7 @@ func _test_gi_adaptive(t: TestCtx) -> void:
 	Settings.set_perf_tier(0, "test")
 	t.ok(gi.is_active(), "tier 0 restores GI activity")
 	t.eq(gi.get_built_quality(), GI.QUALITY_HIGH, "tier 0 restores QUALITY_HIGH")
-	t.eq(gi.get_pass_count(), 17, "tier 0 restores full pass chain")
+	t.eq(gi.get_pass_count(), 19, "tier 0 restores full pass chain")
 	await t.step(2)
 	_check_gi_modes(t, gi, SubViewport.UPDATE_ALWAYS, "tier 0: passes update again after recovery")
 	host.queue_free()

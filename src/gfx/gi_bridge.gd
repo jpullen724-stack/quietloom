@@ -194,6 +194,8 @@ func refresh_planets() -> void:
 ## Drops cached terrain/flora scans (call after teleporting or swapping the world).
 func clear_terrain_cache() -> void:
 	_terrain_cache.clear()
+	if gi != null and is_instance_valid(gi) and gi.has_method("reset_history"):
+		gi.call("reset_history")
 
 func get_planets_tracked() -> int:
 	return _planets.size()
