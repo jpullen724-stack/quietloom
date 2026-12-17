@@ -15,8 +15,8 @@ const CHAPTER_TITLES: Array[String] = [
 ## Step table. `waypoint` is resolved at runtime in _waypoint_for_step().
 const STEPS: Array[Dictionary] = [
 	{"id": "dock", "ch": 0, "title": "Dock at Meridian Station",
-		"text": "Mara Voss is hailing you. Fly up to Meridian Station and press F when the dock prompt appears. W/S flies forward and reverse without flipping the hull, Q/E slides you sideways, and A/D only turns the hull when you want to rotate.",
-		"hint": "W/S fwd/reverse (no flip) · Q/E strafe · A/D turn · Space brake · F dock", "keys": ["W", "S", "Q", "E", "A", "D", "Space", "F"]},
+		"text": "Mara Voss is hailing you. Fly up to Meridian Station and press F when the dock prompt appears. W/S flies forward and reverse without flipping the hull, Q/E slides you sideways, and A/D only turns the hull. Reverse and strafe only move you if a thruster or an RCS quad points that way — your loaner has RCS quads, but custom hulls may not.",
+		"hint": "W/S fwd/reverse (no flip) · Q/E strafe · A/D turn · Space brake · F dock · reverse/strafe need thrusters/RCS", "keys": ["W", "S", "Q", "E", "A", "D", "Space", "F"]},
 	{"id": "leave_cockpit", "ch": 0, "title": "Step out of the cockpit",
 		"text": "The clamps are locked. Press V to step out of the pilot seat and walk your loaner Pathfinder.",
 		"hint": "V: walk ship while docked · scroll wheel zooms in", "keys": ["V"]},
@@ -57,11 +57,11 @@ const STEPS: Array[Dictionary] = [
 		"text": "Walk back to your ship, press F to board, then press L to lift off into orbit.",
 		"hint": "Follow the marker back to your ship · F boards · L lifts off to orbit", "keys": ["W", "A", "S", "D", "F", "L"]},
 	{"id": "open_builder", "ch": 2, "title": "Open the ship builder",
-		"text": "Get back to space and press B to open the ship builder.",
-		"hint": "B opens the builder while piloting in space", "keys": ["B"]},
+		"text": "Get back to space and press B to open the ship builder. Check the STATS panel: Forward, Reverse, Left and Right thrust must all be covered — an RCS quad pushes every direction, while a directional thruster only pushes along its arrow/facing. If a direction shows NO THRUST, the ship cannot move that way. Fix any validation warnings before you Apply.",
+		"hint": "B opens the builder while piloting in space · STATS shows Forward / Reverse / Left / Right thrust coverage", "keys": ["B"]},
 	{"id": "apply_refit", "ch": 2, "title": "Refit your ship",
-		"text": "Pick a part on the left, click an empty cell next to the hull (or bind a weapon to key 2), then press Apply.",
-		"hint": "Pick a part · click beside the hull · Apply (top right)", "keys": ["B"]},
+		"text": "Pick a part on the left, click an empty cell next to the hull (or bind a weapon to key 2), keep all four thrust directions covered (an RCS quad pushes every way; rotate a directional thruster so its arrow points where you need to move), clear the validation warnings and press Apply.",
+		"hint": "Pick a part · click beside the hull · check 4-way thrust + warnings · Apply (top right)", "keys": ["B"]},
 	{"id": "open_tactical", "ch": 3, "title": "Check your tactical map",
 		"text": "Sefa Orr sent a practice drone near you. Open the tactical map with T to see everything around you.",
 		"hint": "T opens the tactical map · Tab cycles targets", "keys": ["T"]},
@@ -104,8 +104,8 @@ const CHAPTER_CALLS: Dictionary = {
 		"Scan it with R, latch on with F, then board and see what the cargo crates are holding.",
 	]],
 	2: ["orin", [
-		"Orin Kade, station shipwright. That hull is too bare to rely on.",
-		"Press B in space to open the builder. Add a part next to the hull, bind a gun to a key slot and Apply.",
+		"Orin Kade, station shipwright. Check your STATS: RCS quads push every way, directional thrusters push only along their arrow.",
+		"Press B to open the builder. NO THRUST means you cannot move that way — cover all four directions, fix warnings and Apply.",
 	]],
 	3: ["sefa", [
 		"Sefa Orr, gunnery. I put a practice drone right next to you — it won't shoot back.",

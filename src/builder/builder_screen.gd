@@ -10,7 +10,8 @@ const MAX_UNDERSCORE_LEN := 16
 const REFRESH_FRAMES := 6
 const KIND_KEYS: Array[String] = ["ship", "drone", "mothership", "station"]
 const KIND_LABELS: Array[String] = ["Ship", "Drone", "Mothership", "Station"]
-const HELP_TEXT := "LMB place / select  ·  drag to paint  ·  RMB remove  ·  MMB / P pick  ·  R rotate ghost  ·  Shift+R rotate part  ·  M mirror  ·  X / Del remove selected  ·  Ctrl+Z / Ctrl+Y undo / redo  ·  Ctrl+S save  ·  F fit  ·  1..0 - = bind hovered part  ·  Esc cancel"
+const HELP_TEXT := "LMB place / select  ·  drag to paint  ·  RMB remove  ·  MMB / P pick  ·  R rotate ghost  ·  Shift+R rotate part  ·  M mirror  ·  X / Del remove selected  ·  Ctrl+Z / Ctrl+Y undo / redo  ·  Ctrl+S save  ·  F fit  ·  1..0 - = bind hovered part  ·  Thrust arrows + compass show 4-way coverage  ·  Esc cancel"
+const TUTORIAL_HINT_TEXT := "ORIN: Check Forward / Reverse / Left / Right in STATS — an RCS quad pushes every direction, a directional thruster only pushes along its arrow. NO THRUST means you cannot move that way. Clear the validation warnings, then Apply."
 
 var pause_world: bool = true
 
@@ -53,6 +54,7 @@ var _paint_swatches: Array[Button] = []
 var _title_label: Label = null
 var _toast_label: Label = null
 var _help_label: Label = null
+var _tutorial_hint: PanelContainer = null
 var _tooltip: PanelContainer = null
 var _tooltip_label: RichTextLabel = null
 var _dialog_layer: Control = null
@@ -108,6 +110,7 @@ func setup(args: Dictionary) -> void:
 	_build_ui()
 	_wire_model()
 	_sync_controls_from_model()
+	_sync_tutorial_hint()
 	refresh_now()
 	if _title_label != null:
 		_title_label.text = _title.to_upper() if _title != "" else "SHIPWRIGHT"
@@ -161,6 +164,8 @@ func _build_ui() -> void:
 	margin.add_child(root)
 
 	root.add_child(_build_top_bar())
+	_tutorial_hint = _build_tutorial_hint()
+	root.add_child(_tutorial_hint)
 
 	var body := HBoxContainer.new()
 	body.name = "Body"
@@ -385,6 +390,40 @@ func _build_top_bar() -> PanelContainer:
 	cancel_btn.pressed.connect(cancel)
 	row.add_child(cancel_btn)
 	return bar
+
+func _build_tutorial_hint() -> PanelContainer:
+	var panel := PanelContainer.new()
+	panel.name = "BuilderTutorialHint"
+	panel.visible = false
+	panel.add_theme_stylebox_override("panel", BuilderTheme.box(Color(0.16, 0.115, 0.045, 0.96), Color(BuilderTheme.AMBER, 0.72), 1, 5, 10, 6))
+	var row := HBoxContainer.new()
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_theme_constant_override("separation", 8)
+	panel.add_child(row)
+	var marker := Label.new()
+	marker.text = "SHIPWRIGHT"
+	marker.add_theme_color_override("font_color", BuilderTheme.AMBER)
+	marker.add_theme_font_size_override("font_size", 11)
+	row.add_child(marker)
+	var lbl := Label.new()
+	lbl.name = "BuilderTutorialHintLabel"
+	lbl.text = TUTORIAL_HINT_TEXT
+	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl.add_theme_color_override("font_color", BuilderTheme.TEXT)
+	lbl.add_theme_font_size_override("font_size", 12)
+	row.add_child(lbl)
+	return panel
+
+func _tutorial_is_active() -> bool:
+	if not Game.has_meta("tutorial"):
+		return false
+	var tv: Variant = Game.get_meta("tutorial")
+	return tv is TutorialGuide and is_instance_valid(tv) and (tv as TutorialGuide).tutorial_active()
+
+func _sync_tutorial_hint() -> void:
+	if _tutorial_hint != null:
+		_tutorial_hint.visible = _tutorial_is_active()
 
 func _build_help_bar() -> PanelContainer:
 	var bar := PanelContainer.new()

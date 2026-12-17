@@ -882,14 +882,47 @@ static func _item_from_text(text: String, severity: String) -> Dictionary:
 		item["cell"] = Vector2i(int(m.get_string(1)), int(m.get_string(2)))
 	return item
 
+## Actionable, non-blocking warnings for missing 4-way thrust coverage. Returns one warning when
+## the vessel has no thrusters at all, or one per missing direction when some thrusters exist.
+## Stations and empty designs have no mobility expectation and return an empty list.
+static func thrust_coverage_warnings(d: ShipDesign) -> Array[String]:
+	var out: Array[String] = []
+	if d == null or d.parts.is_empty() or not ShipDesign.MOBILE_KINDS.has(d.kind):
+		return out
+	var s: Dictionary = d.compute_stats()
+	var tf := float(s.get("thrust_fwd", 0.0))
+	var tb := float(s.get("thrust_back", 0.0))
+	var tl := float(s.get("thrust_left", 0.0))
+	var tr := float(s.get("thrust_right", 0.0))
+	if maxf(maxf(tf, tb), maxf(tl, tr)) <= 0.0001:
+		out.append("No thrusters: this vessel cannot move - add a directional thruster or an RCS quad")
+		return out
+	var kn := d.kind
+	if tf <= 0.0001:
+		out.append("No forward thrust: this %s cannot fly forward - add an RCS quad (all directions) or a forward-facing thruster." % kn)
+	if tb <= 0.0001:
+		out.append("No reverse thrust: this %s cannot fly backward - add an RCS quad (all directions) or a rear-facing thruster." % kn)
+	if tl <= 0.0001:
+		out.append("No left thrust: this %s cannot strafe left - add an RCS quad (all directions) or a left-facing thruster." % kn)
+	if tr <= 0.0001:
+		out.append("No right thrust: this %s cannot strafe right - add an RCS quad (all directions) or a right-facing thruster." % kn)
+	return out
+
 func validate() -> Dictionary:
 	var v: Dictionary = design.validate()
 	var errors: Array = []
 	for e_v: Variant in v.get("errors", []):
 		errors.append(str(e_v))
 	var warnings: Array = []
+	var has_parts := not design.parts.is_empty()
+	var mobile := ShipDesign.MOBILE_KINDS.has(design.kind)
+	var legacy_no_thruster := "No thruster: this %s cannot move" % design.kind
 	for w_v: Variant in v.get("warnings", []):
-		warnings.append(str(w_v))
+		var ws := str(w_v)
+		# Replace ShipDesign's terse no-thruster warning with the builder's actionable version.
+		if mobile and has_parts and ws == legacy_no_thruster:
+			continue
+		warnings.append(ws)
 	var items: Array[Dictionary] = []
 	for e_v: Variant in errors:
 		var it := _item_from_text(str(e_v), "error")
@@ -903,9 +936,12 @@ func validate() -> Dictionary:
 		if cw != null:
 			itw["uid"] = design.part_at(cw)
 		items.append(itw)
-	# Builder-level warning: power deficit (blocks nothing, but is worth fixing).
-	if not design.parts.is_empty():
+	# Builder-level warnings never block Apply: missing thrust coverage and power deficit.
+	if has_parts:
 		var s: Dictionary = design.compute_stats()
+		for tw: String in thrust_coverage_warnings(design):
+			warnings.append(tw)
+			items.append({"text": tw, "severity": "warning", "cell": null, "uid": 0})
 		var gen := float(s.get("power_gen", 0.0))
 		var draw := float(s.get("power_draw", 0.0))
 		if draw > gen + 0.0001:

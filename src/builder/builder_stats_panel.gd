@@ -2,9 +2,12 @@ class_name BuilderStatsPanel
 extends PanelContainer
 ## Live stats panel (right column, top).
 
+const THRUST_COVERAGE_HINT := "RCS quad pushes every direction · directional thrusters push along their arrow/facing."
+
 var _rows: Dictionary = {}
 var _thrust_bars: Dictionary = {}
 var _thrust_labels: Dictionary = {}
+var _thrust_axis_labels: Dictionary = {}
 var _cost_label: Label
 var _afford_label: Label
 
@@ -23,14 +26,29 @@ func _build() -> void:
 	_add_row(root, "mass", "Mass")
 	_add_row(root, "accel", "Acceleration fwd")
 	_add_row(root, "turn", "Turn acceleration")
-	# Thrust bars.
+	# Embedded thrust coverage: every axis shows live authority or an explicit NO THRUST warning.
+	var cov_title := Label.new()
+	cov_title.name = "ThrustCoverageTitle"
+	cov_title.text = "THRUST COVERAGE"
+	cov_title.add_theme_color_override("font_color", BuilderTheme.ACCENT)
+	cov_title.add_theme_font_size_override("font_size", 12)
+	root.add_child(cov_title)
+	var cov_hint := Label.new()
+	cov_hint.name = "ThrustCoverageHint"
+	cov_hint.text = THRUST_COVERAGE_HINT
+	cov_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	cov_hint.add_theme_color_override("font_color", BuilderTheme.TEXT_FAINT)
+	cov_hint.add_theme_font_size_override("font_size", 11)
+	root.add_child(cov_hint)
 	for key: String in ["thrust_fwd", "thrust_back", "thrust_left", "thrust_right"]:
 		var hb := HBoxContainer.new()
+		hb.name = "ThrustRow_" + key
 		hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		hb.add_theme_constant_override("separation", 6)
 		var lbl := Label.new()
+		lbl.name = "ThrustAxis_" + key
 		lbl.text = _thrust_label(key)
-		lbl.custom_minimum_size.x = 52
+		lbl.custom_minimum_size.x = 62
 		lbl.add_theme_color_override("font_color", BuilderTheme.TEXT_DIM)
 		lbl.add_theme_font_size_override("font_size", 13)
 		hb.add_child(lbl)
@@ -38,7 +56,8 @@ func _build() -> void:
 		bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		hb.add_child(bar)
 		var val := Label.new()
-		val.custom_minimum_size.x = 58
+		val.name = "ThrustValue_" + key
+		val.custom_minimum_size.x = 72
 		val.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		val.add_theme_color_override("font_color", BuilderTheme.TEXT)
 		val.add_theme_font_size_override("font_size", 13)
@@ -46,6 +65,7 @@ func _build() -> void:
 		root.add_child(hb)
 		_thrust_bars[key] = bar
 		_thrust_labels[key] = val
+		_thrust_axis_labels[key] = lbl
 	_add_row(root, "power", "Power gen / draw")
 	_add_row(root, "battery", "Battery")
 	_add_row(root, "heat", "Heat cap / dissipation")
@@ -91,13 +111,24 @@ func _title(text: String) -> Label:
 func _thrust_label(key: String) -> String:
 	match key:
 		"thrust_fwd":
-			return "Fwd"
+			return "Forward"
 		"thrust_back":
-			return "Back"
+			return "Reverse"
 		"thrust_left":
 			return "Left"
 		_:
 			return "Right"
+
+func _thrust_axis_word(key: String) -> String:
+	match key:
+		"thrust_fwd":
+			return "forward"
+		"thrust_back":
+			return "backward"
+		"thrust_left":
+			return "strafe left"
+		_:
+			return "strafe right"
 
 func _add_row(parent: Control, key: String, label_text: String) -> void:
 	var hb := HBoxContainer.new()
@@ -140,12 +171,28 @@ func update_stats(s: Dictionary, afford_state: int) -> void:
 	for key_v: Variant in vals:
 		var key := str(key_v)
 		var v := float(vals[key])
-		var frac := v / tmax
-		var col := BuilderTheme.ACCENT.lerp(BuilderTheme.AMBER, clampf((frac - 0.75) * 2.0, 0.0, 1.0)) if v > 0.0 else BuilderTheme.TEXT_FAINT
-		(_thrust_bars[key] as BuilderBar).set_bar(v, tmax, col)
+		var missing := v <= 0.0001
+		var frac := 0.0 if missing else v / tmax
+		var col := BuilderTheme.ACCENT.lerp(BuilderTheme.AMBER, clampf((frac - 0.75) * 2.0, 0.0, 1.0)) if not missing else BuilderTheme.RED
+		(_thrust_bars[key] as BuilderBar).set_bar(v if not missing else 0.0, tmax, col)
 		var lbl: Label = _thrust_labels[key]
-		lbl.text = BuilderTheme.fmt_num(v) if v > 0.0 else "—"
-		lbl.add_theme_color_override("font_color", BuilderTheme.TEXT if v > 0.0 else BuilderTheme.TEXT_FAINT)
+		var axis_lbl: Label = _thrust_axis_labels.get(key)
+		if missing:
+			lbl.text = "NO THRUST"
+			lbl.add_theme_font_size_override("font_size", 12)
+			lbl.add_theme_color_override("font_color", BuilderTheme.RED)
+			lbl.tooltip_text = "No thruster or RCS quad points %s - this vessel cannot move %s." % [_thrust_axis_word(key), _thrust_axis_word(key)]
+			if axis_lbl != null:
+				axis_lbl.add_theme_color_override("font_color", Color(BuilderTheme.RED, 0.95))
+				axis_lbl.tooltip_text = lbl.tooltip_text
+		else:
+			lbl.text = BuilderTheme.fmt_num(v)
+			lbl.add_theme_font_size_override("font_size", 13)
+			lbl.add_theme_color_override("font_color", BuilderTheme.TEXT)
+			lbl.tooltip_text = ""
+			if axis_lbl != null:
+				axis_lbl.add_theme_color_override("font_color", BuilderTheme.TEXT_DIM)
+				axis_lbl.tooltip_text = ""
 	var gen := float(s.get("power_gen", 0.0))
 	var draw := float(s.get("power_draw", 0.0))
 	var deficit := draw > gen + 0.0001

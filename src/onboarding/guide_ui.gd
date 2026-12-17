@@ -16,6 +16,8 @@ const DIM := Color(0.725, 0.671, 0.576, 1.0)
 const FAINT := Color(0.49, 0.443, 0.369, 0.95)
 const RED := Color(1.0, 0.416, 0.361, 1.0)
 const GREEN := Color(0.50, 0.88, 0.63, 1.0)
+const CONTROLS_FOOTER_1 := "Reverse (S) and strafe (Q/E) never flip the hull — they need thrusters or an RCS quad pointing that way."
+const CONTROLS_FOOTER_2 := "Default ships carry RCS quads for every direction; custom hulls may not. More controls appear as the Guild unlocks them."
 
 ## Physics frame until which gameplay interact presses are ignored after the guide UI consumed
 ## the same F/Enter/click (comms/intro/controls). Stops dialogue dismissal firing ship actions.
@@ -485,8 +487,8 @@ func _draw_controls(tut: TutorialGuide) -> void:
 		var y := p.position.y + 78.0 + float(row) * 22.0
 		_text(Vector2(x, y), str(r[1]), 12, AMBER, true)
 		_text(Vector2(x + 118.0, y), str(r[2]), 12, IVORY, false)
-	_text(Vector2(p.position.x + 28.0, p.end.y - 34.0), "Reverse (S) and strafe (Q/E) never flip the hull — A/D only rotates it when you want to turn.", 11, DIM, false)
-	_text(Vector2(p.position.x + 28.0, p.end.y - 18.0), "More controls appear here as the Guild unlocks them.", 11, FAINT, false)
+	_text(Vector2(p.position.x + 28.0, p.end.y - 34.0), CONTROLS_FOOTER_1, 11, DIM, false)
+	_text(Vector2(p.position.x + 28.0, p.end.y - 18.0), CONTROLS_FOOTER_2, 11, FAINT, false)
 
 func _draw_crew_panel() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.03, 0.024, 0.018, 0.62), true)

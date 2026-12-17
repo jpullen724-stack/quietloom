@@ -8,10 +8,9 @@ var vessel: Vessel = null
 func _init() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 
-## True when the current thrust input is only being served by fly-by-wire vectoring (no active
-## directional thruster or omni RCS actually points along the request). In that case the main
-## engine plume would misleadingly look like forward flight during reverse/strafe, so draw small
-## manoeuvring jets instead.
+## True when the current thrust input is served only by omni RCS quads (no active directional
+## thruster points along the request). Pure RCS reverse/strafe/diagonal translation draws small
+## manoeuvring puffs instead of full directional engine plumes.
 func _rcs_only_maneuver(ti: Vector2) -> bool:
 	if vessel == null or vessel.design == null or ti.length_squared() < 0.0025:
 		return false
@@ -92,7 +91,7 @@ func _draw() -> void:
 	var tv: Variant = vessel.control.get("thrust", Vector2.ZERO)
 	var ti: Vector2 = tv if tv is Vector2 else Vector2.ZERO
 	# Brake overrides the thrust request in Vessel._integrate_forces (opposite local velocity), so
-	# mirror that here before deciding whether vectoring-only RCS puffs should replace main plumes.
+	# mirror that here before deciding whether RCS puffs should replace directional engine plumes.
 	if bool(vessel.control.get("brake", false)):
 		var loc_vel: Vector2 = vessel.linear_velocity.rotated(-vessel.global_transform.get_rotation())
 		if loc_vel.length() > 0.5:

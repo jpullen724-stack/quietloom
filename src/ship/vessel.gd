@@ -14,8 +14,10 @@ const COLLISION_MIN_SPEED := 120.0
 const COLLISION_DMG_FACTOR := 0.06
 const BOOST_MULT := 1.8
 const BOOST_FUEL_PER_SEC := 0.8
-## Fly-by-wire manoeuvring: share of main-engine rated thrust the ship can vector to fill missing
-## reverse / lateral authority (so a forward-only hull can back up or slide without flipping).
+## Legacy reverse/lateral coverage thresholds. Flight physics no longer fills missing thrust
+## directions from main engines: reverse, lateral and brake thrust come only from actual
+## thrusters/RCS pointing that way. These constants remain as compatibility references for
+## tests/suites/test_ship_design.gd (owned by another task).
 const MANEUVER_REVERSE_FRACTION := 0.45
 const MANEUVER_LATERAL_FRACTION := 0.40
 const SHIELD_REGEN_DELAY := 2.0
@@ -742,7 +744,10 @@ func _integrate_forces(state: PhysicsDirectBodyState2D) -> void:
 		if not (Game.is_creative() and team == C.TEAM_PLAYER):
 			fuel = maxf(0.0, fuel - BOOST_FUEL_PER_SEC * dt)
 
-	# --- first pass: thruster activity, power demand and fly-by-wire manoeuvring (packed arrays) ---
+	# --- first pass: real thruster power demand (packed arrays) ---
+	# Only thrusters whose facing/direction actually opposes the requested local input (or omni RCS
+	# quads, which push every direction) draw power. A forward-only hull asked to reverse or strafe
+	# draws no thruster power and produces no force: there is nothing to fill the missing direction.
 	var thruster_raw_power := 0.0
 	var count := _thr_u.size()
 	var ti_x := thrust_in.x
@@ -750,14 +755,6 @@ func _integrate_forces(state: PhysicsDirectBodyState2D) -> void:
 	var hp_map: Dictionary = hp
 	var dis_map: Dictionary = _disabled
 	var ch_map: Dictionary = channels
-	# Aggregates of the healthy, enabled directional engines and the reverse/lateral authority
-	# that the ship's real directional + omni parts already provide.
-	var main_thrust_total := 0.0
-	var main_power_total := 0.0
-	var main_heat_total := 0.0
-	var natural_back := 0.0
-	var natural_right := 0.0
-	var natural_left := 0.0
 	for i in count:
 		var tuid: int = _thr_u[i]
 		if float(hp_map.get(tuid, 0.0)) <= 0.0 or dis_map.has(tuid):
@@ -768,52 +765,10 @@ func _integrate_forces(state: PhysicsDirectBodyState2D) -> void:
 		if _thr_omni[i] != 0:
 			var units := clampf(ti_x, 0.0, 1.0) + clampf(-ti_x, 0.0, 1.0) + clampf(ti_y, 0.0, 1.0) + clampf(-ti_y, 0.0, 1.0)
 			thruster_raw_power += _thr_p[i] * units
-			# An omni RCS part can push along every local axis on its own.
-			natural_back += _thr_f[i]
-			natural_right += _thr_f[i]
-			natural_left += _thr_f[i]
 		else:
 			var raw := ti_x * _thr_dx[i] + ti_y * _thr_dy[i]
 			if raw > 0.0:
 				thruster_raw_power += _thr_p[i] * (raw if raw < 1.0 else 1.0)
-			main_thrust_total += _thr_f[i]
-			main_power_total += _thr_p[i]
-			main_heat_total += _thr_h[i]
-			if _thr_dx[i] < -0.5:
-				natural_back += _thr_f[i]
-			elif _thr_dy[i] > 0.5:
-				natural_right += _thr_f[i]
-			elif _thr_dy[i] < -0.5:
-				natural_left += _thr_f[i]
-
-	# Fly-by-wire manoeuvring: if the pilot requests reverse or lateral motion the ship's
-	# directional/omni thrusters cannot supply (e.g. forward-only engines), the main engines
-	# vector a moderate share of their rated thrust to fill the deficit. Forward thrust is not
-	# vectored and stays strongest; the vectored component is applied through the centre of mass so
-	# backing up or sliding sideways never spins the hull, and it draws proportional power/heat.
-	var vec_rev := clampf(-ti_x, 0.0, 1.0)
-	var vec_right := clampf(ti_y, 0.0, 1.0)
-	var vec_left := clampf(-ti_y, 0.0, 1.0)
-	var vec_x := 0.0
-	var vec_y := 0.0
-	var vec_mag := 0.0
-	var vec_frac := 0.0
-	if main_thrust_total > 0.0001:
-		if vec_rev > 0.0:
-			var rev := maxf(0.0, main_thrust_total * MANEUVER_REVERSE_FRACTION - natural_back) * vec_rev
-			vec_x -= rev
-			vec_mag += rev
-		if vec_right > 0.0:
-			var rgt := maxf(0.0, main_thrust_total * MANEUVER_LATERAL_FRACTION - natural_right) * vec_right
-			vec_y += rgt
-			vec_mag += rgt
-		elif vec_left > 0.0:
-			var lft := maxf(0.0, main_thrust_total * MANEUVER_LATERAL_FRACTION - natural_left) * vec_left
-			vec_y -= lft
-			vec_mag += lft
-		if vec_mag > 0.0:
-			vec_frac = clampf(vec_mag / main_thrust_total, 0.0, 1.0)
-			thruster_raw_power += main_power_total * vec_frac
 
 	# --- power generation, passive draw, reaction torque ---
 	var gen := 0.0
@@ -863,8 +818,6 @@ func _integrate_forces(state: PhysicsDirectBodyState2D) -> void:
 	var any_fired := false
 	var total_force := Vector2.ZERO
 	var total_torque := 0.0
-	# Main engines also show plume activity while vectored for manoeuvring (scaled by power).
-	var vec_plume_level := vec_frac * ratio
 	var com_local_v: Variant = stats.get("com", Vector2.ZERO)
 	var com_world: Vector2 = xf.basis_xform(com_local_v if com_local_v is Vector2 else Vector2.ZERO)
 	var bx_x := xf.x.x
@@ -914,8 +867,6 @@ func _integrate_forces(state: PhysicsDirectBodyState2D) -> void:
 						total_torque += lx * fwy2 - ly * fwx2
 						heat_gen += _thr_h[i] * leff2 * heat_factor
 						level_eff = leff2
-					if vec_plume_level > level_eff:
-						level_eff = vec_plume_level
 		# Plume levels are kept in a uid dictionary for the plumes layer; only touch it on change.
 		if _thr_lvl[i] != level_eff:
 			_thr_lvl[i] = level_eff
@@ -925,13 +876,8 @@ func _integrate_forces(state: PhysicsDirectBodyState2D) -> void:
 				_thrust_levels.erase(tuid2)
 		if level_eff > 0.002:
 			any_fired = true
-	# Fly-by-wire vectored force acts at the centre of mass so reverse/lateral input adds no spin.
-	if vec_mag > 0.0:
-		var vec_scale := ratio * boost_mult
-		total_force.x += (bx_x * vec_x + by_x * vec_y) * vec_scale
-		total_force.y += (bx_y * vec_x + by_y * vec_y) * vec_scale
-		heat_gen += main_heat_total * vec_frac * ratio * heat_factor
-	# Net force applied at the centre of mass (so it adds no torque of its own) + net torque.
+	# Net force applied at the centre of mass (omni RCS translation adds no torque of its own) plus
+	# the net torque from directional thrusters firing at their own off-centre positions.
 	if total_force != Vector2.ZERO:
 		state.apply_force(total_force, com_world)
 	if total_torque != 0.0:

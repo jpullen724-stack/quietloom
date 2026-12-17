@@ -14,6 +14,102 @@ const MOD_PIP_COLORS: Array[Color] = [
 	Color(1.0, 0.48, 0.42), Color(1.0, 0.72, 0.30), Color(0.98, 0.92, 0.42), Color(0.52, 0.92, 0.50),
 	Color(0.36, 0.86, 0.86), Color(0.46, 0.68, 1.0), Color(0.72, 0.56, 1.0), Color(1.0, 0.52, 0.82),
 ]
+const COVERAGE_KEYS: Array[String] = ["thrust_fwd", "thrust_back", "thrust_left", "thrust_right"]
+const COVERAGE_ARROW_MIN := 8.0
+const COVERAGE_ARROW_MAX := 28.0
+const COVERAGE_PANEL_SIZE := Vector2(176.0, 162.0)
+const COVERAGE_EDGE_MARGIN := 12.0
+const THRUST_ARROW_COLOR := Color(1.0, 0.8, 0.34, 0.98)
+
+# --- pure thrust overlay helpers (shared by drawing and headless tests) ---------------------
+
+## Canvas direction for each thrust axis (local +X is forward/right on screen, +Y is right/down).
+static func coverage_axis_dir(key: String) -> Vector2:
+	match key:
+		"thrust_fwd":
+			return Vector2(1.0, 0.0)
+		"thrust_back":
+			return Vector2(-1.0, 0.0)
+		"thrust_left":
+			return Vector2(0.0, -1.0)
+		_:
+			return Vector2(0.0, 1.0)
+
+static func coverage_axis_short(key: String) -> String:
+	match key:
+		"thrust_fwd":
+			return "FWD"
+		"thrust_back":
+			return "REV"
+		"thrust_left":
+			return "L"
+		_:
+			return "R"
+
+## Builds the four-axis compass model from stats: arrow lengths scale with actual thrust relative
+## to the strongest axis; axes with zero thrust are flagged missing (drawn as red crosses).
+static func thrust_coverage_spec(stats: Dictionary) -> Dictionary:
+	var tmax := 0.0
+	for key: String in COVERAGE_KEYS:
+		tmax = maxf(tmax, maxf(0.0, float(stats.get(key, 0.0))))
+	var axes: Array = []
+	var missing: Array = []
+	for key: String in COVERAGE_KEYS:
+		var v := maxf(0.0, float(stats.get(key, 0.0)))
+		var has := v > 0.0001
+		if not has:
+			missing.append(key)
+		var frac := 0.0 if tmax <= 0.0001 else clampf(v / tmax, 0.0, 1.0)
+		var length := 0.0 if not has else COVERAGE_ARROW_MIN + (COVERAGE_ARROW_MAX - COVERAGE_ARROW_MIN) * frac
+		axes.append({
+			"key": key,
+			"short": coverage_axis_short(key),
+			"dir": coverage_axis_dir(key),
+			"value": v,
+			"frac": frac,
+			"length": length,
+			"missing": not has,
+		})
+	return {
+		"axes": axes,
+		"missing": missing,
+		"any_missing": not missing.is_empty(),
+		"any_thrust": tmax > 0.0001,
+		"max": tmax,
+	}
+
+static func coverage_footer_text(spec: Dictionary) -> String:
+	var missing: Array = spec.get("missing", [])
+	if missing.is_empty():
+		return "ALL DIRECTIONS COVERED"
+	if not bool(spec.get("any_thrust", false)):
+		return "NO THRUST"
+	var names: Array[String] = []
+	for key_v: Variant in missing:
+		names.append(coverage_axis_short(str(key_v)))
+	return "NO THRUST: " + " ".join(names)
+
+## Top-right corner rect of the thrust-compass overlay, clamped inside small canvases.
+static func coverage_panel_rect(view_size: Vector2) -> Rect2:
+	var x := maxf(6.0, view_size.x - COVERAGE_PANEL_SIZE.x - COVERAGE_EDGE_MARGIN)
+	var y := maxf(6.0, minf(COVERAGE_EDGE_MARGIN, view_size.y - COVERAGE_PANEL_SIZE.y))
+	return Rect2(Vector2(x, y), COVERAGE_PANEL_SIZE)
+
+## Arrow specs for a thruster part: 4 short arrows for omni RCS quads, one arrow along facing for
+## directional thrusters. Used for placed parts, placement/move ghosts and mirror previews alike.
+static func thruster_arrow_specs(def: Dictionary, rot: int) -> Array:
+	var out: Array = []
+	var thrust := float(def.get("thrust", 0.0))
+	if thrust <= 0.0:
+		return out
+	if bool(def.get("omni", false)):
+		var l_omni := clampf(8.0 + sqrt(thrust) * 0.14, 10.0, 22.0)
+		for dir_i in 4:
+			out.append({"dir": C.facing(dir_i), "length": l_omni, "width": 1.9})
+	else:
+		var l_thr := clampf(20.0 + sqrt(thrust) * 0.42, 24.0, 58.0)
+		out.append({"dir": C.facing(posmod(rot, 4)), "length": l_thr, "width": 2.5})
+	return out
 
 var model: BuilderModel = null
 var selected_uid: int = 0
@@ -153,6 +249,12 @@ func zoom_at(pos: Vector2, factor: float) -> void:
 	queue_redraw()
 
 # --- state setters ---------------------------------------------------------------------------
+
+## Arrow specs the placement ghost currently previews (empty unless hovering a thruster part).
+func ghost_arrow_specs() -> Array:
+	if active_part == "" or not DB.parts.has(active_part) or not has_hover or _moving:
+		return []
+	return thruster_arrow_specs(DB.parts.get(active_part, {}), ghost_rot)
 
 func set_active_part(def_id: String, rot: int = 0, paint: int = -1) -> void:
 	active_part = def_id
@@ -465,17 +567,8 @@ func _draw() -> void:
 		if not cull.intersects(dest2):
 			continue
 		var center := dest2.position + dest2.size * 0.5
-		# Thrust arrows.
-		var thrust := float(def2.get("thrust", 0.0))
-		if thrust > 0.0:
-			var arrow_col := Color(1.0, 0.8, 0.34, 0.98)
-			if bool(def2.get("omni", false)):
-				var l_omni := clampf(8.0 + sqrt(thrust) * 0.14, 10.0, 22.0)
-				for dir_i: int in 4:
-					_draw_arrow(center, C.facing(dir_i), l_omni, arrow_col, 1.9)
-			else:
-				var l_thr := clampf(20.0 + sqrt(thrust) * 0.42, 24.0, 58.0)
-				_draw_arrow(center, C.facing(rot2), l_thr, arrow_col, 2.5)
+		# Thrust arrows (4-way for omni RCS, single facing arrow for directional thrusters).
+		_draw_part_thrust_arrows(center, def2, rot2, 1.0)
 		# Key badge.
 		var key := str(p2.get("key", ""))
 		if key != "":
@@ -613,6 +706,10 @@ func _draw() -> void:
 				var mtint := Color(0.45, 1.0, 0.62, 0.72) if ok_move else Color(1.0, 0.32, 0.32, 0.72)
 				draw_texture_rect_region(mtex, mdest, Art.part_rect(mdef, _move_rot), mtint)
 			draw_rect(mdest.grow(1.0), BuilderTheme.GREEN if ok_move else BuilderTheme.RED, false, 2.0)
+			_draw_part_thrust_arrows(mdest.get_center(), DB.parts.get(mdef, {}), _move_rot, 0.9)
+
+	# Four-axis thrust compass (top-right, live from current design stats).
+	_draw_thrust_coverage(font, d)
 
 func _design_sig(d: ShipDesign) -> int:
 	var acc: int = 17
@@ -691,18 +788,66 @@ func _draw_grid() -> void:
 		elif draw_minor:
 			draw_line(Vector2(0.0, sy), Vector2(size.x, sy), minor_col, minor_w)
 
-func _draw_arrow(from: Vector2, dir: Vector2, length_px: float, col: Color, width: float) -> void:
+func _draw_arrow(from: Vector2, dir: Vector2, length_px: float, col: Color, width: float, alpha: float = 1.0) -> void:
 	var to := from + dir * length_px
 	var left := dir.rotated(2.55) * (length_px * 0.36)
 	var right := dir.rotated(-2.55) * (length_px * 0.36)
 	# Dark halo first so the arrow stays readable over bright or orange part sprites.
-	var halo := Color(0.02, 0.03, 0.05, 0.78)
+	var halo := Color(0.02, 0.03, 0.05, 0.78 * alpha)
+	var c := Color(col.r, col.g, col.b, col.a * alpha)
 	draw_line(from, to, halo, width + 2.6)
 	draw_line(to, to + left, halo, width + 2.6)
 	draw_line(to, to + right, halo, width + 2.6)
-	draw_line(from, to, col, width)
-	draw_line(to, to + left, col, width)
-	draw_line(to, to + right, col, width)
+	draw_line(from, to, c, width)
+	draw_line(to, to + left, c, width)
+	draw_line(to, to + right, c, width)
+
+func _draw_part_thrust_arrows(center: Vector2, def: Dictionary, rot: int, alpha: float = 1.0) -> void:
+	for spec_v: Variant in thruster_arrow_specs(def, rot):
+		var spec: Dictionary = spec_v
+		_draw_arrow(center, spec.get("dir", Vector2.RIGHT), float(spec.get("length", 0.0)), THRUST_ARROW_COLOR, float(spec.get("width", 2.5)), alpha)
+
+func _draw_centered_text(font: Font, center_pos: Vector2, text: String, fs: int, col: Color) -> void:
+	var tw := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	draw_string(font, Vector2(center_pos.x - tw * 0.5, center_pos.y + float(fs) * 0.36), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+
+func _draw_missing_cross(pos: Vector2, r: float) -> void:
+	var halo := Color(0.02, 0.03, 0.05, 0.88)
+	draw_line(pos + Vector2(-r, -r), pos + Vector2(r, r), halo, 4.4)
+	draw_line(pos + Vector2(-r, r), pos + Vector2(r, -r), halo, 4.4)
+	draw_line(pos + Vector2(-r, -r), pos + Vector2(r, r), BuilderTheme.RED, 2.4)
+	draw_line(pos + Vector2(-r, r), pos + Vector2(r, -r), BuilderTheme.RED, 2.4)
+
+## Low-clutter four-axis thrust compass in the top-right corner: bright arrows sized to actual
+## fwd/rev/left/right authority, red crosses + footer text for uncovered directions.
+func _draw_thrust_coverage(font: Font, d: ShipDesign) -> void:
+	if font == null:
+		return
+	var spec := thrust_coverage_spec(d.compute_stats())
+	var rect := coverage_panel_rect(size)
+	var sb := BuilderTheme.box(Color(0.03, 0.05, 0.08, 0.90), Color(BuilderTheme.ACCENT, 0.65), 1, 5, 0, 0)
+	draw_style_box(sb, rect)
+	_draw_centered_text(font, Vector2(rect.position.x + rect.size.x * 0.5, rect.position.y + 16.0), "THRUST COVERAGE", 10, BuilderTheme.ACCENT)
+	var center := rect.position + Vector2(rect.size.x * 0.5, 76.0)
+	var label_dist := 43.0
+	for ax_v: Variant in spec.get("axes", []):
+		if not (ax_v is Dictionary):
+			continue
+		var ax: Dictionary = ax_v
+		var dir: Vector2 = ax.get("dir", Vector2.RIGHT)
+		var key := str(ax.get("key", ""))
+		var short_lbl := str(ax.get("short", ""))
+		var label_pos := center + dir * label_dist
+		if bool(ax.get("missing", true)):
+			_draw_missing_cross(center + dir * 17.0, 5.5)
+			_draw_centered_text(font, label_pos, short_lbl, 9, BuilderTheme.RED)
+		else:
+			var length := float(ax.get("length", 0.0))
+			_draw_arrow(center + dir * 4.0, dir, length, THRUST_ARROW_COLOR, 2.6)
+			_draw_centered_text(font, label_pos, short_lbl, 9, BuilderTheme.TEXT_DIM)
+	var footer := coverage_footer_text(spec)
+	var fcol := BuilderTheme.GREEN if not bool(spec.get("any_missing", true)) else BuilderTheme.RED
+	_draw_centered_text(font, Vector2(rect.position.x + rect.size.x * 0.5, rect.end.y - 10.0), footer, 10, fcol)
 
 func _part_center_screen(uid: int, p: Dictionary) -> Vector2:
 	var def_id := str(p.get("def", ""))
@@ -832,3 +977,6 @@ func _draw_place_ghost(def_id: String, cell: Vector2i, rot: int) -> void:
 			if mtex != null:
 				draw_texture_rect_region(mtex, mdest, msrc, mtint)
 			draw_rect(mdest.grow(1.0), Color(0.45, 1.0, 0.62, 0.7) if mvalid else Color(1.0, 0.32, 0.32, 0.7), false, 1.5)
+			_draw_part_thrust_arrows(mdest.get_center(), DB.parts.get(def_id, {}), mrot, 0.8)
+	# Show what the ghost will do before placement: same thrust arrows as a placed thruster.
+	_draw_part_thrust_arrows(dest.get_center(), DB.parts.get(def_id, {}), rot, 1.0)

@@ -36,6 +36,7 @@ func run(t: TestCtx) -> void:
 	_test_undo_depth(t)
 	_test_cost_diff(t)
 	_test_validation_model(t)
+	await _test_embedded_thrust_builder(t)
 	_test_stats_debounce(t)
 	_test_blueprints(t)
 	await _test_screen_basics(t)
@@ -561,6 +562,317 @@ func _test_validation_model(t: TestCtx) -> void:
 	t.ok(not bool(m.validate().get("ok", true)), "drone needs a drone core, not a cockpit")
 	m.place("drone_core", Vector2i(1, 0), 0)
 	t.ok(bool(m.validate().get("ok", false)), "drone with drone core is valid")
+
+func _warn_count(v: Dictionary, needle: String) -> int:
+	var n := 0
+	for w_v: Variant in v.get("warnings", []):
+		if str(w_v).find(needle) >= 0:
+			n += 1
+	return n
+
+func _find_validation_item_texts(panel: Node) -> Array[String]:
+	var out: Array[String] = []
+	for c: Node in panel.find_children("ValidationItem", "Button", true, false):
+		out.append((c as Button).text)
+	return out
+
+func _test_embedded_thrust_builder(t: TestCtx) -> void:
+	_ctx = t
+	# --- non-blocking missing-direction warnings: forward-only base ship ---
+	var m := BuilderModel.new(_base_ship())
+	var v := m.validate()
+	t.ok(bool(v.get("ok", false)), "forward-only builder design is valid despite missing-direction warnings")
+	t.ok(m.design.part_count() > 0 and m.design.kind == "ship", "base ship has parts and is a mobile kind")
+	var wlist: Array = v.get("warnings", [])
+	t.eq(wlist.size(), 3, "forward-only ship reports exactly three missing-direction warnings")
+	t.eq(_warn_count(v, "No forward thrust"), 0, "forward-facing engine clears the forward warning")
+	t.ok(_warn_count(v, "No reverse thrust: this ship cannot fly backward - add an RCS quad (all directions) or a rear-facing thruster.") == 1, "missing reverse direction warning is actionable")
+	t.ok(_warn_count(v, "No left thrust: this ship cannot strafe left - add an RCS quad (all directions) or a left-facing thruster.") == 1, "missing left direction warning is actionable")
+	t.ok(_warn_count(v, "No right thrust: this ship cannot strafe right - add an RCS quad (all directions) or a right-facing thruster.") == 1, "missing right direction warning is actionable")
+	var warning_items := 0
+	var reverse_item_ok := false
+	for item_v: Variant in v.get("items", []):
+		var it: Dictionary = item_v
+		if str(it.get("severity", "")) != "warning":
+			continue
+		warning_items += 1
+		t.ok(it.has("cell") and it.get("cell", null) == null and int(it.get("uid", -1)) == 0, "thrust coverage warning item is a non-blocking global warning (no cell)")
+		if str(it.get("text", "")).begins_with("No reverse thrust:"):
+			reverse_item_ok = true
+	t.eq(warning_items, 3, "all three missing-direction warnings appear as warning items")
+	t.ok(reverse_item_ok, "reverse warning item is included in validation items")
+	# Adding an RCS quad covers every axis and clears the warnings live.
+	t.ok(m.place("rcs", Vector2i(0, 0), 0), "place RCS quad on forward-only ship")
+	var v_rcs := m.validate()
+	t.ok(bool(v_rcs.get("ok", false)), "forward-only ship with RCS quad is valid")
+	t.eq((v_rcs.get("warnings", []) as Array).size(), 0, "RCS quad clears all missing-direction warnings")
+	t.eq(BuilderModel.thrust_coverage_warnings(m.design).size(), 0, "thrust_coverage_warnings reports full coverage after RCS")
+	# No thrusters at all: one consolidated actionable warning, no duplicate legacy text.
+	var m_none := BuilderModel.new(_base_ship())
+	m_none.remove_at(Vector2i(5, 2))
+	var v_none := m_none.validate()
+	t.ok(bool(v_none.get("ok", false)), "cockpit+hull craft with no thrusters is still structurally valid (warning only)")
+	t.ok(m_none.design.part_count() > 0, "no-thruster design still has parts")
+	t.eq(_warn_count(v_none, "No thrusters:"), 1, "no-thruster mobile design gets one consolidated thrusters warning")
+	t.ok(_warn_count(v_none, "No thrusters: this vessel cannot move - add a directional thruster or an RCS quad") == 1, "no-thruster warning names both fixes")
+	t.eq(_warn_count(v_none, "No forward thrust"), 0, "no-thruster design does not also emit per-direction warnings")
+	t.eq(_warn_count(v_none, "No thruster:"), 0, "legacy terse no-thruster warning is replaced, not duplicated")
+	var none_item := false
+	for item_v2: Variant in v_none.get("items", []):
+		var it2: Dictionary = item_v2
+		if str(it2.get("severity", "")) == "warning" and str(it2.get("text", "")).begins_with("No thrusters:"):
+			none_item = it2.get("cell", null) == null
+	t.ok(none_item, "no-thruster warning item is present with severity warning")
+	# Empty design and stations do not get mobility warnings; all mobile kinds do.
+	t.eq(BuilderModel.thrust_coverage_warnings(ShipDesign.new()).size(), 0, "empty design has no thrust coverage warnings")
+	var st := ShipDesign.new()
+	st.name = "Test Station"
+	st.kind = "station"
+	st.add_part("st_core", Vector2i(0, 0), 0)
+	t.ok(st.validate().ok, "station core design validates")
+	t.eq(BuilderModel.thrust_coverage_warnings(st).size(), 0, "station kind gets no thrust coverage warnings")
+	var m_st := BuilderModel.new(st)
+	var v_st := m_st.validate()
+	t.eq(_warn_count(v_st, "No thrusters"), 0, "station validation omits no-thruster warnings")
+	for mobile_kind: String in ["ship", "drone", "mothership"]:
+		var md := ShipDesign.new()
+		md.name = "MobilityKindTest"
+		md.kind = mobile_kind
+		md.add_part("drone_core" if mobile_kind == "drone" else "cockpit", Vector2i(0, 0), 0)
+		var mw := BuilderModel.thrust_coverage_warnings(md)
+		t.ok(mw.size() == 1 and mw[0].begins_with("No thrusters:"), "%s kind gets the no-thruster warning" % mobile_kind)
+
+	# --- STATS panel: four labeled axes, loud NO THRUST, hint text, live RCS clearing ---
+	var sp := BuilderStatsPanel.new()
+	t.tree.root.add_child(sp)
+	var base_stats := _base_ship().compute_stats()
+	sp.update_stats(base_stats, -1)
+	t.eq(str((sp._thrust_axis_labels["thrust_fwd"] as Label).text), "Forward", "stats thrust row labeled Forward")
+	t.eq(str((sp._thrust_axis_labels["thrust_back"] as Label).text), "Reverse", "stats thrust row labeled Reverse")
+	t.eq(str((sp._thrust_axis_labels["thrust_left"] as Label).text), "Left", "stats thrust row labeled Left")
+	t.eq(str((sp._thrust_axis_labels["thrust_right"] as Label).text), "Right", "stats thrust row labeled Right")
+	t.ok((sp._thrust_labels["thrust_fwd"] as Label).text != "NO THRUST", "stats shows numeric thrust for covered forward axis")
+	t.eq((sp._thrust_labels["thrust_back"] as Label).text, "NO THRUST", "stats shows NO THRUST for uncovered reverse axis")
+	t.eq((sp._thrust_labels["thrust_left"] as Label).text, "NO THRUST", "stats shows NO THRUST for uncovered left axis")
+	t.eq((sp._thrust_labels["thrust_right"] as Label).text, "NO THRUST", "stats shows NO THRUST for uncovered right axis")
+	t.eq((sp._thrust_labels["thrust_back"] as Label).get_theme_color("font_color"), BuilderTheme.RED, "NO THRUST label uses loud red colour")
+	t.ok((sp._thrust_axis_labels["thrust_back"] as Label).tooltip_text.to_lower().find("no thruster") >= 0, "NO THRUST value explains why in its tooltip")
+	t.ok((sp._thrust_labels["thrust_back"] as Label).tooltip_text.to_lower().find("no thruster") >= 0, "NO THRUST tooltip names missing thruster/RCS")
+	var cov_title := sp.find_child("ThrustCoverageTitle", true, false) as Label
+	var cov_hint := sp.find_child("ThrustCoverageHint", true, false) as Label
+	t.ok(cov_title != null and cov_title.text == "THRUST COVERAGE", "stats panel has THRUST COVERAGE heading")
+	t.ok(cov_hint != null and cov_hint.text.to_lower().find("rcs quad") >= 0 and cov_hint.text.to_lower().find("every direction") >= 0 and cov_hint.text.to_lower().find("directional thrusters") >= 0 and cov_hint.text.to_lower().find("arrow") >= 0, "stats coverage hint explains RCS every direction vs directional arrows")
+	var rcs_design := _base_ship()
+	rcs_design.add_part("rcs", Vector2i(0, 0), 0)
+	sp.update_stats(rcs_design.compute_stats(), -1)
+	var no_thrust_after_rcs := 0
+	for key: String in ["thrust_fwd", "thrust_back", "thrust_left", "thrust_right"]:
+		if (sp._thrust_labels[key] as Label).text == "NO THRUST":
+			no_thrust_after_rcs += 1
+	t.eq(no_thrust_after_rcs, 0, "adding an RCS quad replaces all NO THRUST labels with numeric values")
+	t.eq((sp._thrust_labels["thrust_back"] as Label).get_theme_color("font_color"), BuilderTheme.TEXT, "covered reverse axis returns to normal text colour")
+	sp.queue_free()
+	await t.step(1)
+
+	# --- canvass pure coverage + thruster-arrow helpers ---
+	var fwd_spec := BuilderCanvas.thrust_coverage_spec(base_stats)
+	t.eq(fwd_spec.get("missing", []), ["thrust_back", "thrust_left", "thrust_right"], "coverage spec flags reverse/left/right missing on forward-only hull")
+	t.ok(bool(fwd_spec.get("any_missing", false)) and bool(fwd_spec.get("any_thrust", false)), "coverage spec separates missing axes from present thrusters")
+	t.eq(BuilderCanvas.coverage_footer_text(fwd_spec), "NO THRUST: REV L R", "coverage footer names missing axes explicitly")
+	var fwd_axes: Array = fwd_spec.get("axes", [])
+	t.approx(float((fwd_axes[0] as Dictionary).get("length", 0.0)), BuilderCanvas.COVERAGE_ARROW_MAX, 0.001, "strongest covered axis draws a full-length coverage arrow")
+	t.eq(bool((fwd_axes[0] as Dictionary).get("missing", true)), false, "forward axis is marked present")
+	t.eq(bool((fwd_axes[1] as Dictionary).get("missing", false)), true, "reverse axis is marked missing")
+	t.approx(float((fwd_axes[1] as Dictionary).get("length", -1.0)), 0.0, 0.001, "missing axis has zero coverage arrow length (drawn as red cross)")
+	var rcs_spec := BuilderCanvas.thrust_coverage_spec(rcs_design.compute_stats())
+	t.eq((rcs_spec.get("missing", []) as Array).size(), 0, "RCS quad covers all four axes in coverage spec")
+	t.eq(BuilderCanvas.coverage_footer_text(rcs_spec), "ALL DIRECTIONS COVERED", "coverage footer reports full coverage when all axes have thrust")
+	# Pure-RCS hull gives equal authority on all four axes -> equal full-length arrows.
+	var rcs_pure := ShipDesign.new()
+	rcs_pure.name = "PureRcsCoverage"
+	rcs_pure.add_part("cockpit", Vector2i(0, 0), 0)
+	rcs_pure.add_part("reactor_s", Vector2i(1, 0), 0)
+	rcs_pure.add_part("rcs", Vector2i(2, 0), 0)
+	var pure_spec := BuilderCanvas.thrust_coverage_spec(rcs_pure.compute_stats())
+	var pure_axes: Array = pure_spec.get("axes", [])
+	var equal_arrows := pure_axes.size() == 4
+	if equal_arrows:
+		var first_len := float((pure_axes[0] as Dictionary).get("length", 0.0))
+		t.approx(first_len, BuilderCanvas.COVERAGE_ARROW_MAX, 0.001, "pure RCS quad authority draws full-length compass arrows")
+		for pax_v: Variant in pure_axes:
+			if absf(float((pax_v as Dictionary).get("length", 0.0)) - first_len) > 0.001:
+				equal_arrows = false
+		t.ok(equal_arrows, "equal RCS authority gives equal arrow lengths on all four axes")
+	else:
+		t.ok(false, "pure RCS coverage spec has four axes")
+	var starter_spec := BuilderCanvas.thrust_coverage_spec(ExampleDesigns.starter_ship().compute_stats())
+	var starter_axes: Array = starter_spec.get("axes", [])
+	t.gt(float((starter_axes[0] as Dictionary).get("length", 0.0)), float((starter_axes[1] as Dictionary).get("length", 0.0)), "Starter forward arrow is longer than its reverse arrow (real thrust sizing)")
+	var empty_spec := BuilderCanvas.thrust_coverage_spec({})
+	t.eq((empty_spec.get("missing", []) as Array).size(), 4, "empty stats marks all four directions missing")
+	t.eq(BuilderCanvas.coverage_footer_text(empty_spec), "NO THRUST", "empty stats coverage footer says NO THRUST")
+	var panel_rect := BuilderCanvas.coverage_panel_rect(Vector2(800, 600))
+	t.ok(panel_rect.position.x >= 6.0 and panel_rect.position.y >= 6.0 and panel_rect.end.x <= 800.0 and panel_rect.end.y <= 600.0, "coverage compass rect sits inside the canvas")
+	var small_rect := BuilderCanvas.coverage_panel_rect(Vector2(100, 80))
+	t.approx(small_rect.position.x, 6.0, 0.001, "coverage compass clamps to left edge on narrow canvas")
+	t.approx(small_rect.position.y, 6.0, 0.001, "coverage compass clamps to top edge on short canvas")
+	# Thruster arrow specs: RCS = four arrows, directional = one arrow along facing.
+	var rcs_def: Dictionary = DB.part("rcs")
+	var rcs_arrows := BuilderCanvas.thruster_arrow_specs(rcs_def, 0)
+	t.eq(rcs_arrows.size(), 4, "RCS quad arrow spec draws four arrows")
+	var want_dirs: Array[Vector2] = [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]
+	var rcs_dirs_ok := true
+	for wd: Vector2 in want_dirs:
+		var matched := false
+		for a_v: Variant in rcs_arrows:
+			var ad: Variant = (a_v as Dictionary).get("dir", Vector2.ZERO)
+			if ad is Vector2 and (ad as Vector2).dot(wd) > 0.999:
+				matched = true
+		if not matched:
+			rcs_dirs_ok = false
+	t.ok(rcs_dirs_ok, "RCS quad arrow spec covers forward/reverse/left/right")
+	var tm_def: Dictionary = DB.part("thruster_m")
+	var dir_ok := true
+	for r: int in 4:
+		var specs := BuilderCanvas.thruster_arrow_specs(tm_def, r)
+		if specs.size() != 1 or (specs[0] as Dictionary).get("dir") != C.facing(r):
+			dir_ok = false
+	t.ok(dir_ok, "directional thruster arrow spec is a single arrow along facing for every rotation")
+	t.eq(BuilderCanvas.thruster_arrow_specs(DB.part("hull"), 0).size(), 0, "non-thruster parts have no thrust arrow spec")
+
+	# --- tooltips, stat lines and inspector descriptions ---
+	var rcs_use_hint := BuilderTheme.thrust_usage_hint(rcs_def).to_lower()
+	t.ok(rcs_use_hint.find("embedded") >= 0 and rcs_use_hint.find("omnidirectional") >= 0 and rcs_use_hint.find("forward") >= 0 and rcs_use_hint.find("reverse") >= 0 and rcs_use_hint.find("left") >= 0 and rcs_use_hint.find("right") >= 0, "RCS usage hint describes embedded omnidirectional thrust in all four directions")
+	var tm_use_hint := BuilderTheme.thrust_usage_hint(tm_def).to_lower()
+	t.ok(tm_use_hint.find("directional") >= 0 and tm_use_hint.find("arrow/facing") >= 0, "directional usage hint says it pushes only along its arrow/facing")
+	t.ok(BuilderTheme.thrust_usage_hint(DB.part("hull")) == "", "non-thruster usage hint is empty")
+	var rcs_lines := " ".join(BuilderTheme.part_stat_lines("rcs", rcs_def)).to_lower()
+	t.ok(rcs_lines.find("embedded rcs quad") >= 0 and rcs_lines.find("omnidirectional") >= 0, "RCS stat line describes embedded omnidirectional RCS quad")
+	var tm_lines := " ".join(BuilderTheme.part_stat_lines("thruster_m", tm_def)).to_lower()
+	t.ok(tm_lines.find("facing/arrow") >= 0 and tm_lines.find("directional") >= 0, "directional stat line says thrust goes along its facing/arrow")
+	var rcs_tip := BuilderTheme.part_tooltip_bbcode("rcs", rcs_def).to_lower()
+	t.ok(rcs_tip.find("omnidirectional") >= 0 and rcs_tip.find("pushes forward") >= 0, "RCS hover tooltip includes embedded omnidirectional guidance")
+	var tm_tip := BuilderTheme.part_tooltip_bbcode("thruster_m", tm_def).to_lower()
+	t.ok(tm_tip.find("along its arrow/facing") >= 0, "directional hover tooltip explains arrow/facing-only thrust")
+
+	# --- tutorial/shipwright copy constant ---
+	var hint_copy := BuilderScreen.TUTORIAL_HINT_TEXT
+	var hint_low := hint_copy.to_lower()
+	t.ok(hint_copy.find("STATS") >= 0 and hint_copy.find("Forward") >= 0 and hint_copy.find("Reverse") >= 0 and hint_copy.find("Left") >= 0 and hint_copy.find("Right") >= 0, "builder shipwright hint names all four STATS thrust directions")
+	t.ok(hint_low.find("rcs quad") >= 0 and hint_low.find("every direction") >= 0 and hint_low.find("directional thruster") >= 0 and hint_low.find("arrow") >= 0 and hint_copy.find("NO THRUST") >= 0, "builder shipwright hint teaches RCS vs directional arrow and NO THRUST")
+	t.ok(hint_low.find("validation warnings") >= 0 and hint_copy.find("Apply") >= 0, "builder shipwright hint points at validation warnings and Apply")
+
+	# --- live builder screen: warnings, live stats/coverage, ghost arrows, inspector, Apply ---
+	var had_tut_meta := Game.has_meta("tutorial")
+	var prev_tut_meta: Variant = Game.get_meta("tutorial") if had_tut_meta else null
+	if had_tut_meta:
+		Game.remove_meta("tutorial")
+	var scr := BuilderScreen.new()
+	scr.name = "ThrustCoverageBuilderTest"
+	t.tree.root.add_child(scr)
+	scr.setup({"design": _base_ship()})
+	await t.step(2)
+	var hint_panel := scr.find_child("BuilderTutorialHint", true, false) as PanelContainer
+	t.ok(hint_panel != null and not hint_panel.visible, "builder shipwright hint is hidden when no tutorial is active")
+	var vfull := scr._validation_full()
+	t.ok(bool(vfull.get("ok", false)), "missing-direction warnings leave validation ok=true")
+	t.ok(not scr.apply_btn.disabled, "Apply remains enabled with missing-direction warnings")
+	t.eq(_warn_count(vfull, "No reverse thrust"), 1, "screen validation includes the reverse warning")
+	t.eq(_warn_count(vfull, "No left thrust"), 1, "screen validation includes the left warning")
+	t.eq(_warn_count(vfull, "No right thrust"), 1, "screen validation includes the right warning")
+	var summary := scr.validation_panel.find_child("ValidationSummary", true, false) as Label
+	t.ok(summary != null and summary.text.to_lower().find("warning") >= 0, "validation panel summary counts the warnings")
+	var vitem_texts := _find_validation_item_texts(scr.validation_panel)
+	var panel_has_rev := false
+	for vt: String in vitem_texts:
+		if vt.find("No reverse thrust") >= 0:
+			panel_has_rev = true
+	t.ok(panel_has_rev, "validation panel lists the missing reverse-direction warning")
+	t.eq((scr.stats_panel._thrust_labels["thrust_back"] as Label).text, "NO THRUST", "open builder stats panel shows NO THRUST on forward-only ship")
+	t.ok((scr.stats_panel._thrust_labels["thrust_fwd"] as Label).text != "NO THRUST", "open builder stats panel shows numeric forward thrust")
+	var spec_before := BuilderCanvas.thrust_coverage_spec(scr.model.design.compute_stats())
+	t.eq((spec_before.get("missing", []) as Array).size(), 3, "canvas coverage model starts with three missing axes")
+	# Ghost preview arrow specs + actual draw smoke with RCS and rotated directional ghosts.
+	scr._on_palette_part_selected("rcs")
+	scr.canvas.has_hover = true
+	scr.canvas.hover_cell = Vector2i(0, 0)
+	scr.canvas.ghost_rot = 0
+	var ghost_rcs := scr.canvas.ghost_arrow_specs()
+	t.eq(ghost_rcs.size(), 4, "RCS placement ghost previews four thrust arrows before placing")
+	scr.canvas.queue_redraw()
+	await t.step(1)
+	scr._on_palette_part_selected("thruster_m")
+	scr.canvas.ghost_rot = 2
+	var ghost_dir := scr.canvas.ghost_arrow_specs()
+	var ghost_dir_v: Variant = (ghost_dir[0] as Dictionary).get("dir", Vector2.ZERO) if ghost_dir.size() == 1 else Vector2.ZERO
+	t.ok(ghost_dir.size() == 1 and ghost_dir_v is Vector2 and (ghost_dir_v as Vector2).dot(Vector2(-1, 0)) > 0.999, "rotated directional placement ghost previews its facing arrow before placing")
+	scr.canvas.queue_redraw()
+	await t.step(1)
+	t.ok(scr.canvas.active_part == "thruster_m" and scr.canvas.ghost_arrow_specs().size() == 1, "canvas keeps the directional ghost arrow preview active after redraw")
+	# Place RCS live: coverage spec, stats labels, validation warnings and inspector update.
+	scr._on_palette_part_selected("")
+	scr.canvas.clear_active()
+	t.ok(scr.model.place("rcs", Vector2i(0, 0), 0), "place RCS quad through builder model")
+	var spec_after := BuilderCanvas.thrust_coverage_spec(scr.model.design.compute_stats())
+	t.eq((spec_after.get("missing", []) as Array).size(), 0, "canvas coverage model updates live as soon as RCS is placed")
+	scr.refresh_now()
+	await t.step(1)
+	var vfull2 := scr._validation_full()
+	t.eq(_warn_count(vfull2, "No reverse thrust"), 0, "reverse warning clears after RCS placement")
+	t.eq(_warn_count(vfull2, "No left thrust"), 0, "left warning clears after RCS placement")
+	t.eq(_warn_count(vfull2, "No right thrust"), 0, "right warning clears after RCS placement")
+	var no_thrust_ui := 0
+	for tk: String in ["thrust_fwd", "thrust_back", "thrust_left", "thrust_right"]:
+		if (scr.stats_panel._thrust_labels[tk] as Label).text == "NO THRUST":
+			no_thrust_ui += 1
+	t.eq(no_thrust_ui, 0, "stats panel clears all NO THRUST labels after RCS placement")
+	t.ok(not scr.apply_btn.disabled, "Apply stays enabled after RCS clears warnings")
+	var summary2 := scr.validation_panel.find_child("ValidationSummary", true, false) as Label
+	t.ok(summary2 != null and summary2.text == "OK", "validation panel returns to OK after RCS clears missing-direction warnings")
+	# Inspector hints for RCS and directional thruster parts.
+	scr.canvas.set_selected(scr.model.design.part_at(Vector2i(0, 0)))
+	await t.step(1)
+	var insp_hint := scr.inspector.find_child("ThrustUsageHint", true, false) as Label
+	t.ok(insp_hint != null and insp_hint.text.to_lower().find("omnidirectional") >= 0 and insp_hint.text.to_lower().find("forward") >= 0, "inspector describes selected RCS quad as embedded omnidirectional thrust")
+	scr.canvas.set_selected(scr.model.design.part_at(Vector2i(5, 2)))
+	await t.step(1)
+	var insp_hint2 := scr.inspector.find_child("ThrustUsageHint", true, false) as Label
+	t.ok(insp_hint2 != null and insp_hint2.text.to_lower().find("directional") >= 0 and insp_hint2.text.to_lower().find("arrow/facing") >= 0, "inspector describes selected directional thruster as arrow/facing-only")
+	# Apply works with RCS coverage and emits saved result.
+	var closed_results: Array[Dictionary] = []
+	scr.closed.connect(func(res: Dictionary) -> void: closed_results.append(res))
+	t.ok(scr.apply(), "Apply succeeds after adding RCS coverage")
+	t.ok(closed_results.size() == 1 and bool(closed_results[0].get("saved", false)), "Apply emits saved result")
+	scr.queue_free()
+	await t.step(1)
+
+	# Tutorial/shipwright hint is visible when a tutorial is active (and copy matches the constant).
+	var had_save_tut := Save.providers.has("tutorial")
+	var prev_save_tut: Variant = Save.providers.get("tutorial") if had_save_tut else null
+	var tut := TutorialGuide.new()
+	t.tree.root.add_child(tut)
+	tut.start_tutorial(false)
+	Game.set_meta("tutorial", tut)
+	var scr_t := BuilderScreen.new()
+	t.tree.root.add_child(scr_t)
+	scr_t.setup({"design": _base_ship()})
+	await t.step(2)
+	var tp := scr_t.find_child("BuilderTutorialHint", true, false) as PanelContainer
+	var tl := scr_t.find_child("BuilderTutorialHintLabel", true, false) as Label
+	t.ok(tp != null and tp.visible, "builder surfaces the shipwright hint when a tutorial is active")
+	t.ok(tl != null and tl.text == BuilderScreen.TUTORIAL_HINT_TEXT, "active tutorial hint shows the full thrust-coverage guidance")
+	scr_t.cancel()
+	scr_t.queue_free()
+	tut.queue_free()
+	await t.step(1)
+	if had_save_tut:
+		Save.providers["tutorial"] = prev_save_tut
+	else:
+		Save.providers.erase("tutorial")
+	if had_tut_meta:
+		Game.set_meta("tutorial", prev_tut_meta)
+	else:
+		Game.remove_meta("tutorial")
 
 func _test_stats_debounce(t: TestCtx) -> void:
 	_ctx = t

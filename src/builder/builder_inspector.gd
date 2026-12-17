@@ -138,7 +138,7 @@ func _build_placeholder() -> void:
 	hint.add_theme_font_size_override("font_size", 13)
 	_content.add_child(hint)
 	var tips := Label.new()
-	tips.text = "Pick a part in the palette, then click or drag on the canvas to place it. Right-click removes. Press MMB or P over a part to copy it into the palette tool. Ctrl+Z undoes, F frames the ship."
+	tips.text = "Pick a part in the palette, then click or drag on the canvas to place it. Right-click removes. Press MMB or P over a part to copy it into the palette tool. Ctrl+Z undoes, F frames the ship. Watch STATS and the canvas thrust compass: every direction needs a pointing thruster or RCS quad."
 	tips.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	tips.add_theme_color_override("font_color", BuilderTheme.TEXT_FAINT)
 	tips.add_theme_font_size_override("font_size", 12)
@@ -192,6 +192,11 @@ func _build_part(part_uid: int) -> void:
 	_content.add_child(sub)
 	var desc := _dim_label(str(def.get("desc", "")), 13, BuilderTheme.TEXT_DIM)
 	_content.add_child(desc)
+	var thrust_hint := BuilderTheme.thrust_usage_hint(def)
+	if thrust_hint != "":
+		var thint_lbl := _dim_label(thrust_hint, 12, BuilderTheme.AMBER)
+		thint_lbl.name = "ThrustUsageHint"
+		_content.add_child(thint_lbl)
 	# Core stat readout
 	var pw := float(def.get("power", 0.0))
 	var pw_txt := "0"
